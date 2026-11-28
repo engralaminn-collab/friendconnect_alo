@@ -21,10 +21,18 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!user) return errorJson('User not found', 404)
 
     const relation = await relationshipView(me.id, id)
-
-    // PRIVATE profiles show only the basics to non-friends.
+    const isSelf = id === me.id
     const visibility = user.profile?.profileVisibility || 'PUBLIC'
-    const canViewFull = visibility === 'PUBLIC' || relation.isFriend || id === me.id
+
+    // Blocked users cannot see profile details or photo; PRIVATE profiles hide
+    // details from everyone except the owner; FRIENDS profiles show details only
+    // to accepted unblocked friends. Sensitive fields (phone, birthday) are only
+    // shown to self or accepted unblocked friends.
+    const canViewProfile =
+      isSelf ||
+      (!relation.isBlocked &&
+        (visibility === 'PUBLIC' || (visibility === 'FRIENDS' && relation.isFriend)))
+    const canViewSensitive = isSelf || (!relation.isBlocked && relation.isFriend && visibility !== 'PRIVATE')
 
     const profile = user.profile
     return json({
@@ -32,15 +40,15 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         id: user.id,
         username: user.username,
         name: user.name,
-        photoUrl: profile?.photoUrl ?? user.avatarUrl ?? null,
-        photoFilter: profile?.photoFilter ?? null,
+        photoUrl: canViewProfile ? (profile?.photoUrl ?? user.avatarUrl ?? null) : null,
+        photoFilter: canViewProfile ? (profile?.photoFilter ?? null) : null,
         verified: profile?.verified ?? 'unverified',
-        bio: canViewFull ? profile?.bio ?? null : null,
-        phone: canViewFull ? profile?.phone ?? null : null,
-        location: canViewFull ? profile?.location ?? null : null,
-        birthday: canViewFull ? profile?.birthday ?? null : null,
-        education: canViewFull ? profile?.education ?? null : null,
-        work: canViewFull ? profile?.work ?? null : null,
+        bio: canViewProfile ? (profile?.bio ?? null) : null,
+        phone: canViewSensitive ? (profile?.phone ?? null) : null,
+        location: canViewProfile ? (profile?.location ?? null) : null,
+        birthday: canViewSensitive ? (profile?.birthday ?? null) : null,
+        education: canViewProfile ? (profile?.education ?? null) : null,
+        work: canViewProfile ? (profile?.work ?? null) : null,
       },
       relation,
       canMessage:

@@ -3,6 +3,10 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
+import { canInteract } from '@/lib/authz'
+import { normalizeMessageContent } from '@/lib/socket-security.cjs'
+
+const MAX_BROADCAST_MEMBERS = 100
 
 // GET my broadcast lists
 export async function GET() {
@@ -11,15 +15,15 @@ export async function GET() {
     if (!me) return errorJson('Unauthorized', 401)
     const lists = await db.broadcastList.findMany({
       where: { ownerId: me.id },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { createdAt: 'desc' },
       include: { members: { include: { recipient: { select: { id: true, name: true, username: true } } } } },
     })
     return json({
-      lists: lists.map((l) => ({
+      lists: lists.map((l: any) => ({
         id: l.id,
         name: l.name,
         memberCount: l.members.length,
-        members: l.members.map((m) => ({ id: m.recipient.id, name: m.recipient.name, username: m.recipient.username })),
+        members: l.members.map((m: any) => ({ id: m.recipient.id, name: m.recipient.name, username: m.recipient.username })),
         createdAt: l.createdAt.toISOString(),
       })),
     })
@@ -33,30 +37,44 @@ export async function POST(req: NextRequest) {
   try {
     const me = await getSessionUser()
     if (!me) return errorJson('Unauthorized', 401)
-    const body = await req.json()
+    const body = await req.json().catch(() => null)
+    if (!body || typeof body !== 'object') return errorJson('Invalid JSON body', 400)
     const action = String(body.action || 'create')
 
     if (action === 'create') {
-      const name = String(body.name || '').trim()
-      const memberIds: string[] = Array.isArray(body.memberIds) ? body.memberIds : []
+      const name = String(body.name || '').trim().slice(0, 120)
+      const rawMembers: unknown[] = Array.isArray(body.memberIds) ? body.memberIds : []
+      const memberIds = Array.from(
+        new Set(rawMembers.filter((v): v is string => typeof v === 'string' && v.trim().length > 0 && v !== me.id)),
+      )
       if (!name) return errorJson('name required', 400)
       if (memberIds.length === 0) return errorJson('At least one member required', 400)
+      if (memberIds.length > MAX_BROADCAST_MEMBERS) {
+        return errorJson(`At most ${MAX_BROADCAST_MEMBERS} members allowed`, 400)
+      }
       const list = await db.broadcastList.create({ data: { ownerId: me.id, name } })
       for (const uid of memberIds) {
-        await db.broadcastMember.upsert({
-          where: { broadcastId_recipientId: { broadcastId: list.id, recipientId: uid } },
-          update: {},
-          create: { broadcastId: list.id, recipientId: uid },
+        const existing = await db.broadcastMember.findFirst({
+          where: { broadcastListId: list.id, recipientId: uid },
+          select: { id: true },
         })
+        if (!existing) {
+          await db.broadcastMember.create({
+            data: { broadcastListId: list.id, recipientId: uid },
+          })
+        }
       }
       return json({ list: { id: list.id, name: list.name } })
     }
 
     if (action === 'send') {
-      // send a broadcast message to all members (creates a 1:1 message per recipient)
-      const listId = String(body.listId || '')
-      const content = String(body.content || '').trim()
-      if (!listId || !content) return errorJson('listId and content required', 400)
+      // send a broadcast message to all permitted members (creates a 1:1 message per recipient)
+      const listId = String(body.listId || '').trim()
+      if (!listId) return errorJson('listId required', 400)
+      const normalized = normalizeMessageContent(body.content ?? '')
+      if (!normalized.ok) {
+        return errorJson(normalized.error, 400)
+      }
       const list = await db.broadcastList.findUnique({
         where: { id: listId },
         include: { members: true },
@@ -64,13 +82,9 @@ export async function POST(req: NextRequest) {
       if (!list || list.ownerId !== me.id) return errorJson('List not found', 404)
       let sent = 0
       for (const m of list.members) {
-        // skip blocked
-        const blocked = await db.friendship.findFirst({
-          where: { status: 'BLOCKED', OR: [{ requesterId: me.id, receiverId: m.recipientId }, { requesterId: m.recipientId, receiverId: me.id }] },
-        })
-        if (blocked) continue
+        if (!(await canInteract(db, me.id, m.recipientId, 'messagePermission'))) continue
         await db.message.create({
-          data: { senderId: me.id, receiverId: m.recipientId, content, type: 'text', status: 'SENT' },
+          data: { senderId: me.id, receiverId: m.recipientId, content: normalized.content, type: 'text', status: 'SENT' },
         })
         sent++
       }

@@ -10,8 +10,24 @@ export async function GET(req: NextRequest) {
   try {
     const me = await getSessionUser()
     if (!me) return errorJson('Unauthorized', 401)
-    const q = req.nextUrl.searchParams.get('q') || ''
-    if (!q.trim()) return json({ results: [] })
+    const q = (req.nextUrl.searchParams.get('q') || '').trim()
+    if (!q) return json({ results: [] })
+
+    const now = new Date()
+
+    const [blocks, blockedFriendships] = await Promise.all([
+      db.block.findMany({
+        where: { OR: [{ fromId: me.id }, { toId: me.id }] },
+        select: { fromId: true, toId: true },
+      }),
+      db.friendship.findMany({
+        where: { status: 'BLOCKED', OR: [{ requesterId: me.id }, { receiverId: me.id }] },
+        select: { requesterId: true, receiverId: true },
+      }),
+    ])
+    const blockedIds = new Set<string>()
+    for (const b of blocks) blockedIds.add(b.fromId === me.id ? b.toId : b.fromId)
+    for (const f of blockedFriendships) blockedIds.add(f.requesterId === me.id ? f.receiverId : f.requesterId)
 
     // my 1:1 conversations: messages where I'm sender or receiver (group null)
     const directMessages = await db.message.findMany({
@@ -31,7 +47,7 @@ export async function GET(req: NextRequest) {
 
     // my groups
     const myGroups = await db.groupMember.findMany({ where: { userId: me.id }, select: { groupId: true } })
-    const groupIds = myGroups.map((g) => g.groupId)
+    const groupIds = myGroups.map((g: { groupId: string }) => g.groupId)
 
     const groupMessages = groupIds.length > 0 ? await db.message.findMany({
       where: {
@@ -52,8 +68,11 @@ export async function GET(req: NextRequest) {
     for (const m of directMessages) {
       const peer = m.senderId === me.id ? m.receiver : m.sender
       if (!peer) continue
-      // Honor per-user deletion visibility, including legacy rows.
+      if (blockedIds.has(peer.id)) continue
       if (isMessageDeletedForUser(m, me.id)) continue
+      if (m.status === 'CANCELLED') continue
+      if (m.expiresAt && new Date(m.expiresAt) <= now) continue
+      if (m.scheduledFor && new Date(m.scheduledFor) > now && m.senderId !== me.id) continue
       results.push({
         messageId: m.id,
         content: m.content,
@@ -70,6 +89,9 @@ export async function GET(req: NextRequest) {
     }
     for (const m of groupMessages) {
       if (isMessageDeletedForUser(m, me.id)) continue
+      if (m.status === 'CANCELLED') continue
+      if (m.expiresAt && new Date(m.expiresAt) <= now) continue
+      if (m.scheduledFor && new Date(m.scheduledFor) > now && m.senderId !== me.id) continue
       results.push({
         messageId: m.id,
         content: m.content,

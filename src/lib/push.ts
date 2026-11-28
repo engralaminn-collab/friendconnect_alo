@@ -1,8 +1,9 @@
 import { logger } from '@/lib/logger'
+import { validateExternalUrl } from '@/lib/url-safety'
 
 type WebPush = {
   setVapidDetails: (subject: string, publicKey: string, privateKey: string) => void
-  sendNotification: (sub: unknown, payload: string) => Promise<unknown>
+  sendNotification: (sub: unknown, payload: string, options?: { timeout?: number; TTL?: number }) => Promise<unknown>
 }
 
 let _webpush: WebPush | null = null
@@ -17,7 +18,7 @@ export function initWebPush(): WebPush | null {
     return null
   }
   try {
-        const webpush = require('web-push') as WebPush
+    const webpush = require('web-push') as WebPush
     webpush.setVapidDetails(subject, publicKey, privateKey)
     _webpush = webpush
     logger.info('web-push configured', { subject })
@@ -41,12 +42,21 @@ export async function sendPushNotification(
   subscription: { endpoint: string; p256dh: string; auth: string },
   payload: unknown
 ) {
+  // Re-validate endpoint + DNS right before outbound delivery to guard against
+  // DNS rebinding and any pre-existing unsafe subscription rows.
+  const check = await validateExternalUrl(subscription?.endpoint, { requireHttps: true, resolveDns: true })
+  if (!check.ok) {
+    logger.warn('push send blocked unsafe endpoint', { reason: check.reason })
+    return { ok: false, error: 'Unsafe push endpoint blocked', statusCode: 400 }
+  }
+
   const webpush = initWebPush()
   if (!webpush) return { ok: false, error: 'web-push not configured' }
   try {
     await webpush.sendNotification(
-      { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-      JSON.stringify(payload)
+      { endpoint: check.url.toString(), keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
+      JSON.stringify(payload),
+      { timeout: 10_000, TTL: 60 },
     )
     return { ok: true }
   } catch (e: unknown) {

@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/session"
 import { errorJson, json } from "@/lib/serialize"
 import { handleRouteError } from "@/lib/api-errors"
 import { db } from "@/lib/db"
+import { canSendMessage } from "@/lib/authz"
 
 /**
  * Create a poll message (finding #7).
@@ -61,12 +62,12 @@ export async function POST(req: NextRequest) {
       expiry = parsed
     }
 
-    // Verify membership: a non-member must not be able to inject a message into
-    // someone else's conversation.
-    const membership = await db.conversationMember.findUnique({
-      where: { conversationId_userId: { conversationId, userId: me.id } },
-    })
-    if (!membership) return errorJson("Not a member", 403)
+    // Verify membership and block policy: a non-member or blocked peer must not
+    // be able to inject a poll into a conversation.
+    const sendCheck = await canSendMessage(me.id, { conversationId })
+    if (!sendCheck.allowed) {
+      return errorJson(sendCheck.reason === "blocked" ? "You cannot send messages in this conversation" : "Not a member", 403)
+    }
 
     const result = await db.$transaction(async (tx: any) => {
       const message = await tx.message.create({
