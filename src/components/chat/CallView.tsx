@@ -43,6 +43,8 @@ export function CallView({
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const remoteAudioRef = useRef<HTMLAudioElement>(null)
   const mgrRef = useRef<WebRTCManager | null>(null)
+  const onEndRef = useRef(onEnd)
+  useEffect(() => { onEndRef.current = onEnd }, [onEnd])
   const [muted, setMuted] = useState(false)
   const [videoOn, setVideoOn] = useState(call.callType === "video")
   const [seconds, setSeconds] = useState(0)
@@ -131,27 +133,31 @@ export function CallView({
 
         // Listen for remote ICE candidates, answer (if caller), and end
         const onIce = (data: { callId: string; fromUserId: string; candidate: RTCIceCandidateInit }) => {
-          if (data.callId !== call.callId) return
+          if (data.callId !== call.callId || !data.candidate) return
           mgr.addIceCandidate(data.candidate)
         }
-        const onAnswer = (data: { callId: string; fromUserId: string; answer: RTCSessionDescriptionInit }) => {
+        const onAnswer = (data: { callId: string; fromUserId: string; answer?: RTCSessionDescriptionInit; sdp?: RTCSessionDescriptionInit }) => {
           if (data.callId !== call.callId) return
-          mgr.receiveAnswer(data.answer)
+          const answerSdp = data.answer || data.sdp
+          if (!answerSdp) return
+          mgr.receiveAnswer(answerSdp)
           setStatus("Connected")
         }
         const onEnded = (data: { callId: string; fromUserId: string }) => {
           if (data.callId !== call.callId) return
           releasePresentation('completed')
           cleanup()
-          onEnd()
+          onEndRef.current()
         }
         socket.on("call:ice-candidate", onIce)
+        socket.on("call:answer", onAnswer)
         socket.on("call:accepted", onAnswer)
         socket.on("call:ended", onEnded)
         socket.on("call:rejected", onEnded)
 
         function cleanup() {
           socket.off("call:ice-candidate", onIce)
+          socket.off("call:answer", onAnswer)
           socket.off("call:accepted", onAnswer)
           socket.off("call:ended", onEnded)
           socket.off("call:rejected", onEnded)
@@ -173,7 +179,7 @@ export function CallView({
       if ((mgr as any)?._cleanup) (mgr as any)._cleanup()
       if (mgr) mgr.end()
     }
-  }, [call.callId, call.peer.id, call.role, call.callType, socket, remoteOffer, onEnd])
+  }, [call.callId, call.peer.id, call.role, call.callType, socket, remoteOffer])
 
   // Resolve per-session Jara presentation (server-authorized, per-call isolation)
   useEffect(() => {

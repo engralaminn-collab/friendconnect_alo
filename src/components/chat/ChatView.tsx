@@ -66,6 +66,8 @@ export function ChatView({
 }) {
   const [messages, setMessages] = useState<MessageData[]>([])
   const [loading, setLoading] = useState(true)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const [replyingTo, setReplyingTo] = useState<MessageData | null>(null)
   const [editing, setEditing] = useState<MessageData | null>(null)
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set())
@@ -95,11 +97,37 @@ export function ChatView({
     try {
       const r = await fetch(`/api/conversations/${conversation.id}/messages?limit=50`)
       const body = await r.json()
-      setMessages(body.messages || [])
+      const list = body.messages || []
+      setMessages(list)
+      setHasMore(Boolean(body.hasMore ?? list.length >= 50))
     } finally {
       setLoading(false)
     }
   }, [conversation.id])
+
+  const loadOlderMessages = useCallback(async () => {
+    if (loadingOlder || !hasMore || messages.length === 0) return
+    const oldest = messages[0]
+    if (!oldest?.id) return
+    setLoadingOlder(true)
+    try {
+      const r = await fetch(`/api/conversations/${conversation.id}/messages?limit=50&before=${encodeURIComponent(oldest.id)}`)
+      const body = await r.json().catch(() => ({}))
+      const older: MessageData[] = body.messages || []
+      if (older.length === 0) {
+        setHasMore(false)
+        return
+      }
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id))
+        const fresh = older.filter((m) => !seen.has(m.id))
+        return [...fresh, ...prev]
+      })
+      setHasMore(Boolean(body.hasMore ?? older.length >= 50))
+    } finally {
+      setLoadingOlder(false)
+    }
+  }, [conversation.id, hasMore, loadingOlder, messages])
 
   useEffect(() => {
     loadMessages()
@@ -316,8 +344,19 @@ export function ChatView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ emoji }),
       })
-      if (!r.ok) throw new Error("Failed")
-      await loadMessages()
+      const body = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(body?.error || "Failed")
+      const isAdded = body?.action === "added" || body?.op === "add"
+      setMessages((prev) =>
+        prev.map((row) => {
+          if (row.id !== m.id) return row
+          const existing = (row.reactions || []).filter((x) => !(x.userId === currentUserId && x.emoji === emoji))
+          const reactions = isAdded
+            ? [...existing, { id: `${m.id}-${currentUserId}-${emoji}`, emoji, userId: currentUserId, user: { id: currentUserId, username: "" } }]
+            : existing
+          return { ...row, reactions }
+        })
+      )
     } catch {
       toast.error("Could not save the reaction")
     }
@@ -525,7 +564,15 @@ export function ChatView({
             <div className="text-sm">No messages yet. Say hello!</div>
           </div>
         ) : (
-          messages.map((m, i) => {
+          <>
+          {hasMore && (
+            <div className="flex justify-center py-2">
+              <Button variant="ghost" size="sm" onClick={loadOlderMessages} disabled={loadingOlder}>
+                {loadingOlder ? "Loading older messages…" : "Load older messages"}
+              </Button>
+            </div>
+          )}
+          {messages.map((m, i) => {
             const prev = messages[i - 1]
             const showSender = !prev || prev.senderId !== m.senderId || (new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() > 5 * 60_000)
             const showDateSeparator = !prev || !sameDay(prev.createdAt, m.createdAt)
@@ -554,7 +601,8 @@ export function ChatView({
                 </div>
               </div>
             )
-          })
+          })}
+          </>
         )}
         <div ref={bottomRef} />
       </div>

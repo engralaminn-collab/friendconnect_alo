@@ -38,6 +38,26 @@ function parseTurnUrl(raw: string): string {
   return raw
 }
 
+/**
+ * Fetch runtime ICE/TURN server configuration (including time-limited HMAC
+ * credentials when TURN_SECRET is configured on the server), falling back to
+ * static STUN defaults if the endpoint is unreachable.
+ */
+export async function fetchIceServers(): Promise<RTCIceServer[]> {
+  try {
+    const res = await fetch("/api/webrtc/config", { cache: "no-store" })
+    if (res.ok) {
+      const data = await res.json().catch(() => null)
+      if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+        return data.iceServers
+      }
+    }
+  } catch {
+    // Fall back to default STUN list
+  }
+  return DEFAULT_ICE_SERVERS
+}
+
 export class WebRTCManager {
   private pc: RTCPeerConnection | null = null
   private localStream: MediaStream | null = null
@@ -75,7 +95,8 @@ export class WebRTCManager {
     }
     this.localStream = await navigator.mediaDevices.getUserMedia(constraints)
 
-    const config: IceServers = { iceServers: DEFAULT_ICE_SERVERS }
+    const iceServers = await fetchIceServers()
+    const config: IceServers = { iceServers }
     this.pc = new RTCPeerConnection(config)
 
     for (const track of this.localStream.getTracks()) {

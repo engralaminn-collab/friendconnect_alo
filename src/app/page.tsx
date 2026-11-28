@@ -27,6 +27,7 @@ export default function Home() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [friends, setFriends] = useState<any[]>([])
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set())
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set())
   const [socketReady, setSocketReady] = useState(false)
   const [socket, setSocket] = useState<any>(null)
   const [incomingCall, setIncomingCall] = useState<IncomingCallData | null>(null)
@@ -76,7 +77,8 @@ export default function Home() {
   }
   function handleAcceptCall() {
     if (!incomingCall || !socket?.connected) return
-    socket.emit("call:accepted", { toUserId: incomingCall.fromUserId, callId: incomingCall.callId })
+    // Do NOT emit a premature empty `call:accepted` before CallView creates the
+    // SDP answer; CallView emits `call:answer` once acceptOffer() resolves.
     setActiveCall({ callId: incomingCall.callId, callType: incomingCall.callType, peer: { id: incomingCall.fromUserId, name: incomingCall.fromName, avatarUrl: incomingCall.fromAvatarUrl }, role: "callee", remoteOffer: incomingCall.offer })
     setIncomingCall(null)
   }
@@ -85,7 +87,7 @@ export default function Home() {
     if (socket?.connected) socket.emit("call:rejected", { toUserId: incomingCall.fromUserId, callId: incomingCall.callId })
     setIncomingCall(null)
   }
-  function handleEndCall() { setActiveCall(null) }
+  const handleEndCall = useCallback(() => { setActiveCall(null) }, [])
 
   const fetchJara = useCallback(async () => {
     try {
@@ -130,6 +132,10 @@ export default function Home() {
     if (status === "authenticated") {
       bootstrap()
     } else if (status === "unauthenticated") {
+      disconnectSocket()
+      setSocket(null)
+      setSocketReady(false)
+      setOnlineIds(new Set())
       setBootstrapped(false)
       setCurrentUser(null)
     }
@@ -204,6 +210,18 @@ export default function Home() {
         s.on("message:updated", () => refreshConversations())
         s.on("message:deleted", () => refreshConversations())
         s.on("message:reaction", () => refreshConversations())
+        s.on("online:update", (ids: string[]) => {
+          if (Array.isArray(ids)) setOnlineIds(new Set(ids))
+        })
+        s.on("presence", (data: { userId?: string; online?: boolean }) => {
+          if (!data?.userId) return
+          setOnlineIds((prev) => {
+            const next = new Set(prev)
+            if (data.online) next.add(data.userId!)
+            else next.delete(data.userId!)
+            return next
+          })
+        })
         if (!s.connected) s.connect()
         else setSocketReady(true)
       } catch (e) {
@@ -325,6 +343,7 @@ export default function Home() {
             onConversationChanged={refreshConversations}
             unreadNotifications={unreadNotifications}
             onOpenNotifications={() => setShowNotifications(true)}
+            onlineIds={onlineIds}
           />
         </div>
         {(currentUser?.role === "admin" || currentUser?.role === "superadmin") && (
