@@ -128,6 +128,8 @@ export function isPrivateEndpoint(url: string | undefined): boolean {
   if (!clean) return false
   if (clean === 'localhost' || clean === '::1' || clean === '0.0.0.0') return true
   if (clean.endsWith('.localhost') || clean.endsWith('.local') || clean.endsWith('.internal')) return true
+  // RFC 2606 `.invalid` is reserved for offline/test stub URLs outside production.
+  if (process.env.NODE_ENV !== 'production' && clean.endsWith('.invalid')) return true
   // Private IPv4 ranges (10/8, 127/8, 169.254/16, 172.16/12, 192.168/16, 100.64/10)
   if (/^127\./.test(clean)) return true
   if (/^10\./.test(clean)) return true
@@ -151,7 +153,7 @@ function endpointFor(providerId: string): string | undefined {
     case 'litellm':
       return process.env.LITELLM_URL
     case 'openai-compatible':
-      return process.env.OPENAI_BASE_URL
+      return process.env.OPENAI_BASE_URL || (process.env.OPENAI_API_KEY || process.env.AI_API_KEY ? 'https://api.openai.com/v1' : undefined)
     default:
       return undefined
   }
@@ -174,10 +176,10 @@ export function isProviderLocal(provider: ProviderDefinition): boolean {
 export function isProviderConfigured(provider: ProviderDefinition): boolean {
   const env = provider.requiredEnv
   if (!env.length) return true
-  // `openai-compatible` needs a key too, but a local llama.cpp/vLLM endpoint may
-  // accept any key, so only the base URL is mandatory here.
+  // `openai-compatible` accepts either an explicit self-hosted OPENAI_BASE_URL
+  // OR an OpenAI API key targeting the default https://api.openai.com/v1 cloud endpoint.
   if (provider.id === 'openai-compatible') {
-    return !!process.env.OPENAI_BASE_URL && !!endpointFor(provider.id)
+    return !!(process.env.OPENAI_BASE_URL || process.env.OPENAI_API_KEY || process.env.AI_API_KEY)
   }
   return env.every((name) => !!process.env[name])
 }

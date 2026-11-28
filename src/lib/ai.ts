@@ -32,6 +32,33 @@
 type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
 import { guardrailsEnabled, inspectAIInput } from './jara-guardrails'
+import {
+  availableProviders,
+  fallbackChain,
+  primaryProviderId,
+  routeRequest,
+  type DataClass,
+  type RouteDecision,
+} from './ai-gateway'
+
+export interface AIChatOptions {
+  dataClass?: DataClass
+  allowedProviderIds?: string[]
+  preferredModel?: string
+  /**
+   * Cross-provider fallback is disabled by default so private messages never
+   * silently fail over to another provider. Set `true` only when the caller
+   * explicitly passes a bounded `allowedProviderIds` policy.
+   */
+  allowFallback?: boolean
+}
+
+export interface AIChatResult {
+  content: string
+  provider: string
+  model: string
+  localFirst: boolean
+}
 
 export class AIProviderError extends Error {
   readonly code = 'AI_PROVIDER_UNAVAILABLE'
@@ -59,25 +86,11 @@ function providerSignal(): AbortSignal {
 // ---------- Provider detection ----------
 
 export function isAIConfigured(): boolean {
-  return !!(
-    process.env.OLLAMA_URL ||
-    process.env.LITELLM_URL ||
-    process.env.ZAI_API_KEY ||
-    process.env.OPENROUTER_API_KEY ||
-    process.env.HUGGINGFACE_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.AI_API_KEY
-  )
+  return availableProviders().length > 0
 }
 
 export function getAIProvider(): string {
-  if (process.env.OLLAMA_URL) return "ollama"
-  if (process.env.LITELLM_URL) return "litellm"
-  if (process.env.ZAI_API_KEY) return "zai"
-  if (process.env.OPENROUTER_API_KEY) return "openrouter"
-  if (process.env.HUGGINGFACE_API_KEY) return "huggingface"
-  if (process.env.OPENAI_API_KEY || process.env.AI_API_KEY) return "openai-compatible"
-  return "none"
+  return primaryProviderId()
 }
 
 export function getAvailableModels(): string[] {
@@ -248,11 +261,40 @@ async function openaiCompatibleChat(messages: ChatMessage[], systemPrompt?: stri
   return data.choices?.[0]?.message?.content || ""
 }
 
-// ---------- Main chat function: use exactly the configured provider ----------
+// ---------- Main chat function: routed through governed ai-gateway ----------
 
-export async function aiChat(messages: ChatMessage[], systemPrompt?: string): Promise<string> {
-  const provider = getAIProvider()
-  if (provider === 'none') throw new AIProviderError('No AI provider is configured.')
+async function dispatchToProvider(
+  providerId: string,
+  messages: ChatMessage[],
+  systemPrompt?: string,
+): Promise<string> {
+  switch (providerId) {
+    case 'ollama':
+      return ollamaChat(messages, systemPrompt)
+    case 'litellm':
+      return litellmChat(messages, systemPrompt)
+    case 'zai':
+      return zaiChat(messages, systemPrompt)
+    case 'openrouter':
+      return openRouterChat(messages, systemPrompt)
+    case 'huggingface':
+      return huggingfaceChat(messages, systemPrompt)
+    case 'openai-compatible':
+      return openaiCompatibleChat(messages, systemPrompt)
+    default:
+      throw new AIProviderError('No compatible AI provider is configured.')
+  }
+}
+
+export async function aiChatWithMetadata(
+  messages: ChatMessage[],
+  systemPrompt?: string,
+  options: AIChatOptions = {},
+): Promise<AIChatResult> {
+  const configuredIds = availableProviders().map((p) => p.id)
+  if (configuredIds.length === 0) {
+    throw new AIProviderError('No AI provider is configured.')
+  }
 
   // LiteLLM-style input guardrails: secrets must never reach a provider.
   if (guardrailsEnabled()) {
@@ -270,38 +312,52 @@ export async function aiChat(messages: ChatMessage[], systemPrompt?: string): Pr
     }
   }
 
-  try {
-    let result: string
-    switch (provider) {
-      case 'ollama':
-        result = await ollamaChat(messages, systemPrompt)
-        break
-      case 'litellm':
-        result = await litellmChat(messages, systemPrompt)
-        break
-      case 'zai':
-        result = await zaiChat(messages, systemPrompt)
-        break
-      case 'openrouter':
-        result = await openRouterChat(messages, systemPrompt)
-        break
-      case 'huggingface':
-        result = await huggingfaceChat(messages, systemPrompt)
-        break
-      case 'openai-compatible':
-        result = await openaiCompatibleChat(messages, systemPrompt)
-        break
-      default:
-        throw new AIProviderError('No compatible AI provider is configured.')
-    }
-    if (!result.trim()) throw new Error('empty_completion')
-    return result
-  } catch {
-    // Do not silently transmit user content to a different cloud provider or
-    // turn an infrastructure error into a successful-looking model response.
-    console.warn(`[AI] ${provider} completion failed; no cross-provider fallback was attempted`)
-    throw new AIProviderError('The configured AI provider did not complete the request.')
+  const allowedProviderIds = options.allowedProviderIds ?? configuredIds
+  const dataClass: DataClass = options.dataClass ?? 'private'
+  const routeReq = {
+    capability: 'text' as const,
+    allowedProviderIds,
+    dataClass,
+    preferredModel: options.preferredModel,
   }
+  const primary = routeRequest(routeReq)
+  if (!primary) {
+    throw new AIProviderError(
+      'No authorized AI provider is available for this content class (private content requires a local endpoint or explicit AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true).',
+    )
+  }
+
+  const attempts: RouteDecision[] = options.allowFallback
+    ? [primary, ...fallbackChain(routeReq, primary.provider.id)]
+    : [primary]
+
+  for (const decision of attempts) {
+    try {
+      const result = await dispatchToProvider(decision.provider.id, messages, systemPrompt)
+      if (!result.trim()) throw new Error('empty_completion')
+      return {
+        content: result,
+        provider: decision.provider.id,
+        model: decision.model,
+        localFirst: decision.localFirst,
+      }
+    } catch {
+      console.warn(
+        `[AI] ${decision.provider.id} completion failed (localFirst=${decision.localFirst}, allowFallback=${Boolean(options.allowFallback)})`,
+      )
+    }
+  }
+
+  throw new AIProviderError('The configured AI provider did not complete the request.')
+}
+
+export async function aiChat(
+  messages: ChatMessage[],
+  systemPrompt?: string,
+  options?: AIChatOptions,
+): Promise<string> {
+  const result = await aiChatWithMetadata(messages, systemPrompt, options)
+  return result.content
 }
 
 // ---------- High-level AI functions ----------
