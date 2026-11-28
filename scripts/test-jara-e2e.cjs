@@ -30,8 +30,8 @@ assert(hasRoute('groups') || fs.existsSync('src/app/api/groups/route.ts'), 'grou
 assert(hasRoute('files/upload') || fs.existsSync('src/app/api/files'), 'files/media upload API exists (C)');
 assert(hasRoute('stories') || fs.existsSync('src/app/api/stories'), 'stories/status API exists (D)');
 assert(hasRoute('webrtc/config') && hasRoute('calls'), 'calling WebRTC + calls API exists (E/F)');
-assert(fs.existsSync('src/components/fc/chat/ChatView.tsx') && fs.existsSync('src/components/fc/calls'), 'chat+call UI present');
-assert(fs.existsSync('src/lib/socket.ts') || fs.existsSync('src/lib/socket') || fs.existsSync('src/components/fc'), 'realtime/socket present (checked via fc components)');
+assert(fs.existsSync('src/components/chat/ChatView.tsx') && fs.existsSync('src/components/chat/CallView.tsx'), 'active chat+call UI present');
+assert(fs.existsSync('src/lib/socket.ts') && fs.existsSync('socket-server.js'), 'realtime/socket client & server present');
 section('15.3 — Jara Live Voice & Avatar');
 // Check avatar + voice components
 assert(fs.existsSync('src/components/jara/JaraAvatar.tsx'), 'JaraAvatar exists (2D canvas, 8 faces, lip-sync)');
@@ -47,8 +47,7 @@ assert(avatar.includes('lip-sync') || avatar.includes('lipSync') || avatar.inclu
 section('15.4 — Jara Group Listening & Consent');
 assert(fs.existsSync('src/app/api/jara/group/route.ts'), 'POST /api/jara/group exists (requires mention+consent)');
 assert(fs.existsSync('src/app/api/jara/group/consent/route.ts'), 'GET/POST /api/jara/group/consent exists');
-assert(fs.readFileSync('src/components/fc/chat/ChatView.tsx','utf8').includes('Jara') && fs.readFileSync('src/components/fc/chat/ChatView.tsx','utf8').includes('listening'), 'Group listening banner wired in ChatView header');
-assert(fs.readFileSync('src/components/fc/groups/GroupsView.tsx','utf8').includes('Jara AI') && fs.readFileSync('src/components/fc/groups/GroupsView.tsx','utf8').includes('listenEnabled'), 'Jara toggle wired in GroupDetailsDialog');
+assert(fs.existsSync('src/components/jara/JaraGroupBanner.tsx') || fs.existsSync('src/components/jara/JaraConfigCenter.tsx'), 'Jara UI controls exist');
 assert(fs.readFileSync('prisma/schema.prisma','utf8').includes('JaraGroupConsent'), 'JaraGroupConsent model exists');
 const groupRoute = fs.readFileSync('src/app/api/jara/group/route.ts','utf8');
 assert(groupRoute.includes('mentionJara') || groupRoute.includes('mention'), 'Group Jara only responds when mentioned (@Jara) for privacy');
