@@ -17,6 +17,7 @@ These classifications come from each file's title and from spot checks against t
 | File | Status | Purpose |
 |---|---|---|
 | `../README.md` | Current | Repository overview and development modes |
+| `AUDIT_REMEDIATION_2026-11-28.md` | Current | Full-stack P0–P2 security, DB, realtime, UI, and ops audit remediation |
 | `REMEDIATION_MATRIX.md` | Current | The 30-finding matrix with per-finding evidence |
 | `RELEASE_REPORT.md` | Current | Commands run, results, and blockers for the latest branch |
 | `TESTING.md` | Current, scoped | How to run each test suite |

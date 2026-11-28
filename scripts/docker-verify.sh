@@ -79,7 +79,7 @@ echo "=== 2. The boot path exists in the image ==="
 # and crash the moment the realtime server was started, because the modules it
 # requires were never copied. Assert on the files themselves, then on the boot.
 for path in /app/server.js /app/socket-server.js \
-            /app/src/lib/socket-security.cjs /app/src/lib/file-access.cjs \
+            /app/src/lib/socket-security.cjs /app/src/lib/ws-token.cjs /app/src/lib/file-access.cjs \
             /app/src/lib/db-migrations.cjs /app/src/lib/schema-metadata.cjs \
             /app/src/lib/sqlite-ddl.cjs /app/src/lib/db-runtime.js; do
   if docker run --rm --entrypoint sh "$IMAGE" -c "test -f $path"; then
