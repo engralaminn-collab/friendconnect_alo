@@ -22,6 +22,7 @@
  */
 
 import { db } from '@/lib/db'
+import { revokeGrantsBetweenUsers } from '@/lib/file-access'
 
 export type FriendshipStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'BLOCKED'
 export type FriendAction =
@@ -269,6 +270,7 @@ async function applyFriendActionLocked(
         throw new FriendError('Unblock this user first', 409, 'BLOCKED')
       }
       await db.friendship.delete({ where: { id: existing.id } })
+      await revokeGrantsBetweenUsers(userId, targetId, { includeMessages: false })
       return { ok: true, status: 'NONE', changed: true, friendshipId: existing.id }
     }
 
@@ -294,6 +296,7 @@ async function applyFriendActionLocked(
           data: { requesterId: userId, receiverId: targetId, status: 'BLOCKED', blockerId: userId },
         })
       }
+      await revokeGrantsBetweenUsers(userId, targetId, { includeMessages: true })
       return { ok: true, status: 'BLOCKED', changed: !already }
     }
 

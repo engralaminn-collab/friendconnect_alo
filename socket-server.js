@@ -33,6 +33,7 @@ const {
   canSendInConversation,
   canReadConversation,
   normalizeMessageContent,
+  validateReplyTarget,
   eventRateLimit,
   isJaraId,
   JARA_IDS,
@@ -433,6 +434,12 @@ io.on('connection', (socket) => {
       if (!normalized.ok) return fail(normalized.error)
       const content = normalized.content
       try {
+        const replyCheck = await validateReplyTarget(prisma, {
+          replyToId: data.replyToId,
+          userId: senderId,
+          conversationId,
+        })
+        if (!replyCheck.ok) return fail(replyCheck.error)
         const peers = await conversationPeers(conversationId, senderId)
         const msg = await prisma.message.create({
           data: {
@@ -444,7 +451,7 @@ io.on('connection', (socket) => {
             receiverId: peers.length === 1 ? peers[0] : null,
             content,
             type: data.type || 'text',
-            replyToId: typeof data.replyToId === 'string' ? data.replyToId : null,
+            replyToId: replyCheck.replyToId,
             status: 'SENT',
           },
         })
@@ -493,6 +500,15 @@ io.on('connection', (socket) => {
           return
         }
       }
+      const replyCheck = await validateReplyTarget(prisma, {
+        replyToId: data.replyToId,
+        userId: senderId,
+        receiverId: data.receiverId,
+      })
+      if (!replyCheck.ok) {
+        if (typeof ack === 'function') ack({ ok: false, error: replyCheck.error })
+        return
+      }
       const msg = await prisma.message.create({
         data: {
           senderId,
@@ -503,7 +519,7 @@ io.on('connection', (socket) => {
           fileName: data.fileName || null,
           fileSize: data.fileSize || null,
           mimeType: data.mimeType || null,
-          replyToId: data.replyToId || null,
+          replyToId: replyCheck.replyToId,
           status: await isUserOnline(data.receiverId) ? 'DELIVERED' : 'SENT',
         },
       })
@@ -565,6 +581,15 @@ io.on('connection', (socket) => {
           return
         }
       }
+      const groupReplyCheck = await validateReplyTarget(prisma, {
+        replyToId: data.replyToId,
+        userId: senderId,
+        groupId: data.groupId,
+      })
+      if (!groupReplyCheck.ok) {
+        if (typeof ack === 'function') ack({ ok: false, error: groupReplyCheck.error })
+        return
+      }
       const msg = await prisma.message.create({
         data: {
           senderId,
@@ -575,7 +600,7 @@ io.on('connection', (socket) => {
           fileName: data.fileName || null,
           fileSize: data.fileSize || null,
           mimeType: data.mimeType || null,
-          replyToId: data.replyToId || null,
+          replyToId: groupReplyCheck.replyToId,
           status: 'SENT',
         },
         include: { sender: { include: { profile: true } } },

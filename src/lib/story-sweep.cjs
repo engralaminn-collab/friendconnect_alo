@@ -11,6 +11,8 @@
  * (foreign keys are enforced by db-runtime).
  */
 
+const { revokeStoryGrants } = require('./file-access.cjs')
+
 const DAY_MS = 24 * 60 * 60 * 1000
 const DEFAULT_RETENTION_DAYS = 7
 
@@ -25,13 +27,23 @@ function resolveRetentionDays(raw) {
 }
 
 /**
- * @param {{ story: { deleteMany: Function } }} store Prisma-compatible client
+ * @param {{ story: { deleteMany: Function, findMany?: Function }, fileAccess?: { deleteMany: Function } }} store Prisma-compatible client
  * @param {Date} [now]
  * @param {number} [retentionDays]
  * @returns {Promise<number>} number of stories removed
  */
 async function deleteExpiredStories(store, now = new Date(), retentionDays = DEFAULT_RETENTION_DAYS) {
   const cutoff = new Date(now.getTime() - retentionDays * DAY_MS)
+  // Revoke any story_viewer grants for stories about to be swept (and any already-expired non-highlights).
+  if (store.story && typeof store.story.findMany === 'function' && store.fileAccess) {
+    const expired = await store.story.findMany({
+      where: { isHighlight: false, expiresAt: { lt: now } },
+      select: { id: true, userId: true, content: true },
+    })
+    for (const s of expired) {
+      await revokeStoryGrants(s, store)
+    }
+  }
   const result = await store.story.deleteMany({ where: { isHighlight: false, expiresAt: { lt: cutoff } } })
   return result && typeof result.count === 'number' ? result.count : 0
 }

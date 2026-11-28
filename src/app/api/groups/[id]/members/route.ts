@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
+import { revokeGroupMemberGrants } from '@/lib/file-access'
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -59,6 +60,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     }
 
     await db.groupMember.deleteMany({ where: { groupId: id, userId: targetId } })
+    await revokeGroupMemberGrants(id, targetId)
     return json({ ok: true })
   } catch (error) {
     return handleRouteError(error, '/api/groups/[id]/members')
