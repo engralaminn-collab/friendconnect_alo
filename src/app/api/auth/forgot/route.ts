@@ -55,11 +55,11 @@ export async function POST(req: NextRequest) {
       return json({ ok: true, message: GENERIC })
     }
 
-    // Per-account throttle: an attacker who knows the address cannot keep the
-    // code window alive or flood the inbox.
+    // Per-account throttle: keep response byte-identical so attackers cannot
+    // infer account existence from cooldown timing/fields.
     const sentAt = user.otpSentAt instanceof Date ? user.otpSentAt.getTime() : 0
     if (sentAt && Date.now() - sentAt < RESEND_COOLDOWN_SECONDS * 1000) {
-      return json({ ok: true, message: GENERIC, retryAfter: RESEND_COOLDOWN_SECONDS })
+      return json({ ok: true, message: GENERIC })
     }
 
     const code = generateOtp()
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
     await db.user.update({
       where: { id: user.id },
       data: {
-        otpCode: await hashCode(code),
+        otpCode: await hashCode(code, 'password_reset'),
         otpExpiry: new Date(now.getTime() + OTP_TTL_MS),
         otpAttempts: 0,
         otpSentAt: now,

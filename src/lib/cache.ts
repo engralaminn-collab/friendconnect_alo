@@ -9,28 +9,74 @@ export interface CacheProvider {
   close?(): Promise<void>
 }
 
-class MemoryCache implements CacheProvider {
+export const MEMORY_CACHE_MAX_ENTRIES = 10_000
+
+export class MemoryCache implements CacheProvider {
   private store = new Map<string, { value: unknown; expires: number | null }>()
+  private maxEntries: number
+
+  constructor(maxEntries = MEMORY_CACHE_MAX_ENTRIES) {
+    this.maxEntries = Math.max(64, maxEntries)
+  }
+
+  private pruneIfNeeded(now = Date.now()): void {
+    if (this.store.size < this.maxEntries) return
+    // First evict expired entries
+    for (const [k, entry] of this.store) {
+      if (entry.expires !== null && now > entry.expires) {
+        this.store.delete(k)
+      }
+    }
+    // If still at/above cap, evict oldest entries (Map preserves insertion order)
+    while (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value
+      if (oldestKey === undefined) break
+      this.store.delete(oldestKey)
+    }
+  }
+
+  size(): number {
+    return this.store.size
+  }
+
   async get<T>(key: string): Promise<T | null> {
     const entry = this.store.get(key)
     if (!entry) return null
-    if (entry.expires && Date.now() > entry.expires) {
+    if (entry.expires !== null && Date.now() > entry.expires) {
       this.store.delete(key)
       return null
     }
     return entry.value as T
   }
+
   async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
-    this.store.set(key, { value, expires: ttlSeconds ? Date.now() + ttlSeconds * 1000 : null })
+    const now = Date.now()
+    if (!this.store.has(key)) this.pruneIfNeeded(now)
+    this.store.set(key, { value, expires: ttlSeconds ? now + ttlSeconds * 1000 : null })
   }
+
   async del(key: string): Promise<void> {
     this.store.delete(key)
   }
+
+  /**
+   * Fixed-window increment matching Redis `INCR` + `EXPIRE` on count === 1:
+   * incrementing an active counter preserves its original expiry timestamp
+   * instead of sliding the window forever.
+   */
   async incr(key: string, ttlSeconds?: number): Promise<number> {
-    const current = (await this.get<number>(key)) || 0
-    const next = current + 1
-    await this.set(key, next, ttlSeconds)
-    return next
+    const now = Date.now()
+    const existing = this.store.get(key)
+    if (existing && (existing.expires === null || now <= existing.expires)) {
+      const next = (typeof existing.value === 'number' ? existing.value : 0) + 1
+      existing.value = next
+      return next
+    }
+    if (existing) this.store.delete(key)
+    this.pruneIfNeeded(now)
+    const expires = ttlSeconds ? now + ttlSeconds * 1000 : null
+    this.store.set(key, { value: 1, expires })
+    return 1
   }
 }
 
@@ -45,21 +91,14 @@ class RedisCache implements CacheProvider {
   }
 
   constructor(url: string) {
-    // Dynamic import kept server-side; ioredis is a Node runtime dep.
     const Redis = require('ioredis')
     this.client = new Redis(url, {
       retryStrategy: (times: number) => Math.min(times * 500, 2000),
       maxRetriesPerRequest: 1,
-      // Without this, commands issued while the connection is down are queued
-      // indefinitely and the awaited promise never settles — which is how a Redis
-      // outage turned into hanging requests rather than fast failures.
       enableOfflineQueue: false,
       connectTimeout: 2000,
       commandTimeout: 2000,
     })
-    // ioredis emits 'error' on every reconnect attempt (every ~2s by default).
-    // Logging each one floods the log during an outage; the ResilientCache
-    // reports the state change once instead.
     let lastLoggedAt = 0
     this.client.on('error', (err: Error) => {
       const now = Date.now()
@@ -89,7 +128,6 @@ class RedisCache implements CacheProvider {
     return count
   }
 
-  /** Stop reconnecting. Used on shutdown and by tests. */
   async close(): Promise<void> {
     const client = this.client as unknown as { quit?: () => Promise<unknown>; disconnect?: () => void }
     try {
@@ -100,27 +138,11 @@ class RedisCache implements CacheProvider {
   }
 }
 
-/** Upper bound on any single Redis round-trip in the auth path. */
+/** Upper bound on any single Redis round-trip in the auth/rate-limit path. */
 const REDIS_OPERATION_TIMEOUT_MS = 2000
 
 let _cache: CacheProvider | null = null
 
-/**
- * A Redis-backed cache with a memory fallback that is used only while Redis is
- * unreachable.
- *
- * Finding #11: `rateLimit()` called `cache.incr()` unguarded. With REDIS_URL set
- * but the server down, ioredis rejects, the exception propagates out of the
- * auth route and the user gets a 500 — a Redis outage became a login outage.
- * Moreover `getCache()` chose the provider once, so a Redis instance that died
- * after boot kept the process failing forever.
- *
- * Policy:
- *   - a Redis error never propagates to the caller,
- *   - the request is *not* silently allowed: the in-process limiter still
- *     applies, so throttling degrades to per-instance instead of disappearing,
- *   - failures are logged once per state change, not per request.
- */
 class ResilientCache implements CacheProvider {
   private primary: RedisCache | null
   private local = new MemoryCache()
@@ -135,7 +157,6 @@ class ResilientCache implements CacheProvider {
   private noteFailure(operation: string, error: unknown) {
     this.redisHealthy = false
     const now = Date.now()
-    // Log at most once every 30s so a sustained outage cannot flood the log.
     if (now - this.lastErrorAt > 30_000) {
       this.lastErrorAt = now
       logger.error('redis unavailable; using in-process cache', {
@@ -158,19 +179,22 @@ class ResilientCache implements CacheProvider {
     fallback: () => Promise<T>,
   ): Promise<T> {
     if (!this.primary) return fallback()
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      // Hard ceiling: an auth route must never wait on the cache.
       const result = await Promise.race([
         run(this.primary),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('redis operation timed out')), REDIS_OPERATION_TIMEOUT_MS).unref?.(),
-        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('redis operation timed out')), REDIS_OPERATION_TIMEOUT_MS)
+          timer.unref?.()
+        }),
       ])
       this.noteSuccess()
       return result
     } catch (error) {
       this.noteFailure(operation, error)
       return fallback()
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 
@@ -179,7 +203,6 @@ class ResilientCache implements CacheProvider {
   }
 
   async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
-    // Always write locally too: it is what serves requests during an outage.
     await this.local.set(key, value, ttlSeconds)
     return this.attempt('set', (cache) => cache.set(key, value, ttlSeconds), async () => undefined)
   }
@@ -195,20 +218,16 @@ class ResilientCache implements CacheProvider {
   }
 
   async incr(key: string, ttlSeconds?: number): Promise<number> {
-    // Count locally as well, so the local counter keeps rising while Redis is
-    // down; otherwise every failed Redis call would report "1" and the limit
-    // would never trip.
     const localCount = await this.local.incr(key, ttlSeconds)
     if (!this.primary) return localCount
-    try {
-      const remote = await this.primary.incr(key, ttlSeconds)
-      this.noteSuccess()
-      // Use the larger count: after a failover the remote counter may lag.
-      return Math.max(remote, localCount)
-    } catch (error) {
-      this.noteFailure('incr', error)
-      return localCount
-    }
+    return this.attempt(
+      'incr',
+      async (cache) => {
+        const remote = await cache.incr(key, ttlSeconds)
+        return Math.max(remote, localCount)
+      },
+      async () => localCount,
+    )
   }
 }
 
@@ -231,18 +250,10 @@ export function getCache(): CacheProvider {
   return _cache
 }
 
-/** True when a Redis URL is configured (not necessarily reachable). */
 export function isRedisAvailable(): boolean {
   return !!process.env.REDIS_URL
 }
 
-/**
- * Release the cache's connections and forget the singleton.
- *
- * Called by the shutdown path and by tests: an ioredis client with a retry
- * strategy keeps the event loop alive, so a process that only used the cache
- * would never exit on its own.
- */
 export async function closeCache(): Promise<void> {
   const cache = _cache
   _cache = null

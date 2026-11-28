@@ -3,7 +3,12 @@ import CredentialsProvider from "next-auth/providers/credentials"
 import bcrypt from "bcryptjs"
 import { randomBytes } from "crypto"
 import { db } from "@/lib/db"
-import { MAX_TOTP_ATTEMPTS, verifySecondFactor } from "@/lib/two-factor"
+import {
+  isTwoFactorLocked,
+  recordTwoFactorFailure,
+  clearTwoFactorAttempts,
+  verifySecondFactor,
+} from "@/lib/two-factor"
 
 const DEV_SECRET = "friendconnect-dev-secret-change-in-production"
 
@@ -80,10 +85,6 @@ export const authOptions: NextAuthOptions = {
         // through, so checking it only in /api/auth/login would leave 2FA
         // users able to sign in with a password alone.
         if (user.twoFactorEnabled) {
-          // Finding #6: the challenge accepts a current TOTP code *or* an unused
-          // backup code. Backup codes were previously generated at enrolment and
-          // then never checked anywhere, so recovering a lost device was
-          // impossible. verifySecondFactor also consumes a backup code on use.
           const code = String(
             (credentials as Record<string, unknown>).totp ??
               (credentials as Record<string, unknown>).backupCode ??
@@ -91,17 +92,14 @@ export const authOptions: NextAuthOptions = {
           ).trim()
           if (!code) return null
 
-          if (Number(user.twoFactorAttempts ?? 0) >= MAX_TOTP_ATTEMPTS) return null
+          if (await isTwoFactorLocked(user.id)) return null
 
           const second = await verifySecondFactor(user, code)
           if (!second.ok) {
-            await db.user.update({
-              where: { id: user.id },
-              data: { twoFactorAttempts: Number(user.twoFactorAttempts ?? 0) + 1 },
-            })
+            await recordTwoFactorFailure(user.id)
             return null
           }
-          await db.user.update({ where: { id: user.id }, data: { twoFactorAttempts: 0 } })
+          await clearTwoFactorAttempts(user.id)
         }
 
         await db.user.update({

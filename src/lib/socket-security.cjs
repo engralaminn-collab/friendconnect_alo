@@ -1,7 +1,27 @@
 'use strict'
 
+const { verifyWsToken } = require('./ws-token.cjs')
+
 async function findActiveSession(prisma, token, now = Date.now()) {
-  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) return null
+  if (typeof token !== 'string' || !token) return null
+
+  // Short-lived, HMAC-signed, session-bound WS token (`fcws.<payload>.<sig>`).
+  // Verified cryptographically, then bound against the live DB Session row so
+  // session revocation / logout / password reset immediately invalidates it.
+  if (token.startsWith('fcws.')) {
+    const verified = verifyWsToken(token, now)
+    if (!verified) return null
+    const session = await prisma.session.findUnique({
+      where: { id: verified.sessionId },
+      include: { user: { include: { profile: true } } },
+    })
+    if (!session || !session.user || session.userId !== verified.userId) return null
+    if (!session.expiresAt || new Date(session.expiresAt).getTime() <= now) return null
+    return session
+  }
+
+  // Direct HttpOnly `fc_session` cookie token (64 hex chars)
+  if (!/^[a-f0-9]{64}$/i.test(token)) return null
   const session = await prisma.session.findUnique({
     where: { token },
     include: { user: { include: { profile: true } } },

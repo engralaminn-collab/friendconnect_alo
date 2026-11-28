@@ -2,30 +2,52 @@ import { NextResponse } from "next/server"
 import bcrypt from "bcryptjs"
 import { z } from "zod"
 import { db } from "@/lib/db"
+import { clientIp, validatePassword } from "@/lib/auth"
+import { rateLimit } from "@/lib/cache"
 
 const RegisterSchema = z.object({
-  name: z.string().min(2).max(60),
-  username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9_]+$/, "Only letters, numbers, underscore"),
-  email: z.string().email(),
-  password: z.string().min(6).max(72),
+  name: z.string().trim().min(2).max(60),
+  username: z.string().trim().min(3).max(30).regex(/^[a-zA-Z0-9_]+$/, "Only letters, numbers, underscore"),
+  email: z.string().trim().email().max(191),
+  password: z.string().min(8, "Password must be at least 8 characters").max(72),
 })
+
+const RESERVED_USERNAMES = new Set(["jara", "jara-ai", "jara_ai", "admin", "system", "support", "friendconnect"])
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json()
+    const ip = clientIp(req) || "unknown"
+    const rl = await rateLimit(`register:ip:${ip}`, 30, 900)
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many registration attempts. Please try again later." },
+        { status: 429 },
+      )
+    }
+
+    const body = await req.json().catch(() => null)
     const parsed = RegisterSchema.safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message ?? "Invalid input" },
-        { status: 400 }
+        { status: 400 },
       )
     }
     const { name, username, email, password } = parsed.data
+    const pwCheck = validatePassword(password)
+    if (!pwCheck.valid) {
+      return NextResponse.json({ error: pwCheck.reason || "Weak password" }, { status: 400 })
+    }
+
     const emailLc = email.toLowerCase()
     const usernameLc = username.toLowerCase()
 
-    // Protect Jara system identity
-    if (usernameLc === 'jara' || emailLc === 'jara@friendconnect.local' || emailLc.startsWith('jara@')) {
+    // Protect Jara and platform system identities
+    if (
+      RESERVED_USERNAMES.has(usernameLc) ||
+      emailLc === "jara@friendconnect.local" ||
+      emailLc.startsWith("jara@")
+    ) {
       return NextResponse.json({ error: "Username reserved — cannot impersonate system identity" }, { status: 403 })
     }
 
@@ -39,9 +61,21 @@ export async function POST(req: Request) {
 
     const passwordHash = await bcrypt.hash(password, 10)
     const user = await db.user.create({
-      data: { name, username: usernameLc, email: emailLc, passwordHash },
+      data: {
+        name,
+        username: usernameLc,
+        email: emailLc,
+        passwordHash,
+      },
       select: { id: true, username: true, email: true, name: true },
     })
+
+    // Ensure every registered user has an associated Profile row with safe defaults
+    await db.profile.upsert({
+      where: { userId: user.id },
+      update: {},
+      create: { userId: user.id },
+    }).catch(() => {})
 
     return NextResponse.json({ ok: true, user }, { status: 201 })
   } catch (e: any) {

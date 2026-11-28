@@ -1,26 +1,58 @@
 /**
- * Global rate limit for state-changing API requests (audit finding 28).
+ * Global rate limit for state-changing API requests.
  *
- * Before this, 83 of 143 mutating route files had no limit at all; only 15 called
- * `rateLimit`. Per-route limits remain where they are stricter (login, OTP, 2FA).
- * This module adds a floor that covers every POST/PUT/PATCH/DELETE under /api/.
- *
- * Bucketing: a signed-in browser is keyed by a hash of its `fc_session` cookie, so
- * one user behind a shared NAT is not throttled with everyone else. Anonymous
- * callers are keyed by the first `x-forwarded-for` hop. That header is only as
- * trustworthy as the reverse proxy in front of the app; deployments must strip it
- * from untrusted clients.
- *
- * The one exemption is the realtime server's callback into `/api/jara/respond`.
- * It is exempt only when it presents the same internal secret that route checks.
+ * Bucketing & anti-bypass design:
+ *  - Signed-in callers are bucketed by a SHA-256 prefix of their session cookie
+ *    so users behind a shared NAT do not throttle each other.
+ *  - Anonymous callers are bucketed by client IP.
+ *  - Anti-cookie-rotation guard: an attacker rotating arbitrary bogus
+ *    `fc_session=<rand>` cookies from one IP cannot escape rate limiting. Once a
+ *    single IP presents more than `MAX_DISTINCT_COOKIES_PER_IP` distinct cookie
+ *    digests within one window, additional cookie values from that IP collapse
+ *    into the IP bucket (`write:ip:<ip>`).
  */
 import { createHash, timingSafeEqual } from 'crypto'
 
 export const WRITE_LIMIT_MAX = 240
 export const WRITE_LIMIT_WINDOW_SECONDS = 60
+export const MAX_DISTINCT_COOKIES_PER_IP = 32
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const INTERNAL_ROUTE = '/api/jara/respond'
+
+// Bounded in-process tracker mapping client IP -> { expiresAt, digests: Set<string> }
+const MAX_TRACKED_IPS = 4096
+const ipCookieTracker = new Map<string, { expiresAt: number; digests: Set<string> }>()
+
+function extractIp(forwardedFor: string | null, realIp: string | null): string {
+  return (forwardedFor || '').split(',')[0].trim() || (realIp || '').trim() || 'unknown'
+}
+
+function recordSessionDigestForIp(ip: string, digest: string, now = Date.now()): boolean {
+  if (ip === 'unknown') return true
+  const existing = ipCookieTracker.get(ip)
+  if (existing && now <= existing.expiresAt) {
+    if (existing.digests.has(digest)) return true
+    if (existing.digests.size >= MAX_DISTINCT_COOKIES_PER_IP) return false
+    existing.digests.add(digest)
+    return true
+  }
+  if (ipCookieTracker.size >= MAX_TRACKED_IPS) {
+    for (const [k, v] of ipCookieTracker) {
+      if (now > v.expiresAt) ipCookieTracker.delete(k)
+    }
+    while (ipCookieTracker.size >= MAX_TRACKED_IPS) {
+      const oldest = ipCookieTracker.keys().next().value
+      if (oldest === undefined) break
+      ipCookieTracker.delete(oldest)
+    }
+  }
+  ipCookieTracker.set(ip, {
+    expiresAt: now + WRITE_LIMIT_WINDOW_SECONDS * 1000,
+    digests: new Set([digest]),
+  })
+  return true
+}
 
 export function isMutatingApiRequest(method: string, pathname: string): boolean {
   return pathname.startsWith('/api/') && MUTATING.has(method.toUpperCase())
@@ -44,13 +76,23 @@ export function isInternalCallback(pathname: string, provided: string | null): b
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-/** The bucket key. The session token itself is hashed so it never becomes a cache key. */
+/**
+ * Resolve the rate-limit bucket key.
+ * - Never includes the raw session token.
+ * - Collapses cookie-rotation attacks from a single IP back to `write:ip:<ip>`.
+ */
 export function writeLimitKey(cookieHeader: string | null, forwardedFor: string | null, realIp: string | null): string {
-  const match = (cookieHeader || '').match(/(?:^|;\s*)fc_session=([^;]+)/)
+  const ip = extractIp(forwardedFor, realIp)
+  const raw = cookieHeader || ''
+  const match =
+    raw.match(/(?:^|;\s*)fc_session=([^;]+)/) ||
+    raw.match(/(?:^|;\s*)(?:__Secure-)?next-auth\.session-token=([^;]+)/)
   if (match && match[1]) {
     const digest = createHash('sha256').update(match[1]).digest('hex').slice(0, 32)
-    return `write:session:${digest}`
+    if (recordSessionDigestForIp(ip, digest)) {
+      return `write:session:${digest}`
+    }
+    return `write:ip:${ip}`
   }
-  const ip = (forwardedFor || '').split(',')[0].trim() || (realIp || '').trim() || 'unknown'
   return `write:ip:${ip}`
 }

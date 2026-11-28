@@ -35,7 +35,7 @@ export async function POST() {
     await db.user.update({
       where: { id: me.id },
       data: {
-        otpCode: await hashCode(code),
+        otpCode: await hashCode(code, 'email_verify'),
         otpExpiry: new Date(now.getTime() + OTP_TTL_MS),
         otpAttempts: 0,
         otpSentAt: now,

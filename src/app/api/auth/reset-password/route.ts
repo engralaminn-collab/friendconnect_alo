@@ -6,6 +6,7 @@ import { rateLimit } from '@/lib/cache'
 import { audit } from '@/lib/audit'
 import { handleRouteError, invalid, RouteError } from '@/lib/api-errors'
 import { digestToken, digestsEqual, MAX_ATTEMPTS, verifyHash } from '@/lib/one-time-code'
+import { clearTwoFactorAttempts } from '@/lib/two-factor'
 
 /**
  * POST /api/auth/reset-password
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
       const expiry = user.otpExpiry instanceof Date ? user.otpExpiry : new Date(user.otpExpiry)
       const attempts = Number(user.otpAttempts ?? 0)
       if (expiry.getTime() > Date.now() && attempts < MAX_ATTEMPTS) {
-        authorised = await verifyHash(otp, user.otpCode)
+        authorised = await verifyHash(otp, user.otpCode, 'password_reset')
         if (!authorised) {
           const next = attempts + 1
           await db.user.update({
@@ -89,8 +90,10 @@ export async function POST(req: NextRequest) {
         otpSentAt: null,
         resetTokenHash: null,
         resetTokenExpiry: null,
+        twoFactorAttempts: 0,
       },
     })
+    await clearTwoFactorAttempts(user.id)
 
     // A password change must not leave old sessions usable.
     try {
