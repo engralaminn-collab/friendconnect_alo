@@ -28,6 +28,7 @@
     "test:security": "tsx --test tests/security/*.test.ts tests/security/*.test.cjs",
     "schema:migration": "node scripts/generate-mysql-migration.mjs",
     "backfill:file-access": "node scripts/backfill-file-access.cjs",
+    "files:audit": "node scripts/audit-orphan-files.mjs",
     "schema:parity": "node scripts/generate-parity-repair-migration.mjs --check && node scripts/check-provider-parity.mjs"
   },
   "dependencies": {
