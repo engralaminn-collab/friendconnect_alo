@@ -134,12 +134,16 @@ else
 fi
 
 echo
-echo "=== 7. Real CRUD through the generated client ==="
-# This is the part a "migration step" in CI does not prove: that the generated
-# client can actually read and write against this provider.
+echo "=== 7. Real CRUD through the application runtime (src/lib/db-runtime.js) ==="
+# Exercises the ACTUAL db-runtime.js export used by Next.js & socket-server.js
+# (not a bypassed raw PrismaClient), proving wantsPrisma() + Prisma 6 init +
+# CRUD + DateTime + unique constraints + JaraAuditLog all work on real MySQL 8.
 cat > "$CRUD_SCRIPT" <<'CRUD'
-const { PrismaClient } = require('@prisma/client')
-const prisma = new PrismaClient()
+const runtime = require('./src/lib/db-runtime.js')
+if (!runtime.wantsPrisma()) {
+  throw new Error('db-runtime.js did not select Prisma mode for mysql:// DATABASE_URL')
+}
+const prisma = runtime.prisma
 
 async function main() {
   const suffix = `${Date.now()}`

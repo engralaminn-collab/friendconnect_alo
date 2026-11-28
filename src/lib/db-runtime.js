@@ -340,8 +340,12 @@ function cond(model, where, alias) {
     }
     if ('not' in val) {
       if (val.not === null) parts.push(`${qcol} IS NOT NULL`)
-      else {
-        parts.push(`${qcol} <> ?`)
+      else if (typeof val.not === 'object' && !(val.not instanceof Date)) {
+        const sub = cond(model, { [col]: val.not }, alias)
+        parts.push(`NOT (${sub.sql})`)
+        params.push(...sub.params)
+      } else {
+        parts.push(`(${qcol} IS NULL OR ${qcol} <> ?)`)
         params.push(encodeVal(model, col, val.not))
       }
     }
@@ -379,6 +383,14 @@ function cond(model, where, alias) {
     if ('contains' in val) {
       parts.push(`LOWER(${qcol}) LIKE ?`)
       params.push(`%${String(val.contains).toLowerCase()}%`)
+    }
+    if ('startsWith' in val) {
+      parts.push(`LOWER(${qcol}) LIKE ?`)
+      params.push(`${String(val.startsWith).toLowerCase()}%`)
+    }
+    if ('endsWith' in val) {
+      parts.push(`LOWER(${qcol}) LIKE ?`)
+      params.push(`%${String(val.endsWith).toLowerCase()}`)
     }
   }
 
@@ -441,10 +453,12 @@ async function loadIncludes(name, rows, include) {
       if (!relArg) continue
       const rel = model.relations?.[relName]
       if (!rel) continue
-      const child = MODELS[rel.model]
       const nestedInclude = typeof relArg === 'object' ? relArg.include : undefined
       const nestedSelect = typeof relArg === 'object' ? relArg.select : undefined
       const nestedWhere = typeof relArg === 'object' ? relArg.where : undefined
+      const nestedOrderBy = typeof relArg === 'object' ? relArg.orderBy : undefined
+      const nestedTake = typeof relArg === 'object' ? relArg.take : undefined
+      const nestedSkip = typeof relArg === 'object' ? relArg.skip : undefined
       const localVal = row[rel.from]
       if (rel.kind === 'one') {
         if (localVal == null) {
@@ -455,6 +469,7 @@ async function loadIncludes(name, rows, include) {
           where: { [rel.to]: localVal, ...(nestedWhere || {}) },
           include: nestedInclude,
           select: nestedSelect,
+          orderBy: nestedOrderBy,
         })
         row[relName] = found
       } else {
@@ -462,6 +477,9 @@ async function loadIncludes(name, rows, include) {
           where: { [rel.to]: localVal, ...(nestedWhere || {}) },
           include: nestedInclude,
           select: nestedSelect,
+          orderBy: nestedOrderBy,
+          take: nestedTake,
+          skip: nestedSkip,
         })
         row[relName] = found
       }
@@ -579,23 +597,34 @@ function buildUpdateSets(model, data) {
  */
 function createStagingClient(operations) {
   const client = {}
+  const stagedByModel = new Map()
 
   function record(method, args) {
-    // Flattened so replay reads `operation.data`, `operation.where`, ...
     operations.push({ method, ...args })
+  }
+
+  function rememberStaged(key, shape) {
+    if (!stagedByModel.has(key)) stagedByModel.set(key, [])
+    stagedByModel.get(key).push(shape)
+  }
+
+  function findStagedById(key, id) {
+    const list = stagedByModel.get(key)
+    if (!list || id == null) return null
+    return list.find((r) => r.id === id) || null
   }
 
   for (const key of Object.keys(MODELS)) {
     const live = delegates[key]
     client[key] = {
       async create(args = {}) {
-        // Materialise the whole tree now: the callback must be able to read the
-        // ids of rows it just created, and replay must insert exactly these.
         const tree = materialiseTree(key, args.data || {})
-        const snapshot = await live.findUnique({ where: { id: tree.row.id } })
+        const snapshot = findStagedById(key, tree.row.id) || (await live.findUnique({ where: { id: tree.row.id } }))
         if (snapshot) throw new Error(`Duplicate id ${tree.row.id}`)
         record('create', { key, tree })
-        return shapeOfTree(tree)
+        const shaped = shapeOfTree(tree)
+        rememberStaged(key, shaped)
+        return shaped
       },
       async createMany(args = {}) {
         const rows = Array.isArray(args.data) ? args.data : [args.data]
@@ -604,37 +633,51 @@ function createStagingClient(operations) {
           ...row,
         }))
         record('createMany', { key, prepared })
+        for (const r of prepared) rememberStaged(key, structuredCloneSafe(r))
         return { count: prepared.length }
       },
       async update(args = {}) {
-        const existing = await live.findFirst({ where: args.where })
+        const stagedHit = args.where?.id ? findStagedById(key, args.where.id) : null
+        const existing = stagedHit || (await live.findFirst({ where: args.where }))
         if (!existing) throw new Error('Record to update not found')
         const { scalar, nested } = splitNested(MODELS[key], args.data || {})
-        // Materialise nested rows up front so replay commits the same ids.
         const trees = materialiseNestedFrom(MODELS[key], key, existing, nested)
         record('update', { key, where: args.where, data: scalar, trees })
-        return { ...existing, ...structuredCloneSafe(scalar) }
+        const updated = { ...existing, ...structuredCloneSafe(scalar) }
+        if (stagedHit) Object.assign(stagedHit, structuredCloneSafe(scalar))
+        return updated
       },
       async updateMany(args = {}) {
+        const count = await live.count({ where: args.where })
         record('updateMany', { key, where: args.where, data: args.data })
-        return { count: 0 }
+        return { count }
       },
       async delete(args = {}) {
+        const existing = await live.findFirst({ where: args.where })
         record('delete', { key, where: args.where })
-        return null
+        return existing
       },
       async deleteMany(args = {}) {
+        const count = await live.count({ where: args.where })
         record('deleteMany', { key, where: args.where })
-        return { count: 0 }
+        return { count }
       },
       async upsert(args = {}) {
         record('upsert', { key, where: args.where, create: args.create, update: args.update })
         return { ...(MODELS[key].defaults ? MODELS[key].defaults() : {}), ...(args.create || {}) }
       },
       async findUnique(args = {}) {
+        if (args.where?.id) {
+          const hit = findStagedById(key, args.where.id)
+          if (hit) return hit
+        }
         return live.findUnique(args)
       },
       async findFirst(args = {}) {
+        if (args.where?.id) {
+          const hit = findStagedById(key, args.where.id)
+          if (hit) return hit
+        }
         return live.findFirst(args)
       },
       async findMany(args = {}) {
@@ -935,8 +978,11 @@ function delegate(name) {
     let sql = `SELECT * FROM "${model.table}" WHERE ${w.sql}${orderSql(model, args.orderBy)}`
     if (!many) sql += ' LIMIT 1'
     else {
-      if (args.take) sql += ` LIMIT ${Number(args.take)}`
-      if (args.skip) sql += ` OFFSET ${Number(args.skip)}`
+      const hasTake = typeof args.take === 'number' && Number.isFinite(args.take)
+      const hasSkip = typeof args.skip === 'number' && Number.isFinite(args.skip) && args.skip > 0
+      if (hasTake) sql += ` LIMIT ${Math.max(0, Math.floor(args.take))}`
+      else if (hasSkip) sql += ' LIMIT -1'
+      if (hasSkip) sql += ` OFFSET ${Math.floor(args.skip)}`
     }
     const stmt = db.prepare(sql)
     const raw = many ? stmt.all(...w.params) : stmt.get(...w.params)
@@ -1176,13 +1222,12 @@ const sqlitePrisma = {
 }
 
 /* ------------------------------------------------------------------------- *
- * MySQL / MariaDB: real Prisma Client (Rust-free "client" engine + driver adapter).
- * Needs `npx prisma generate` (schema.prisma, provider mysql) and
- * `npx prisma migrate deploy` once on the server. No engine binaries at runtime.
+ * MySQL / MariaDB & Prisma-mode SQLite: single-major Prisma 6 Client.
+ * Needs `npx prisma generate --schema prisma/schema.mysql.prisma` (or
+ * `prisma/schema.sqlite.prisma` for DB_ENGINE=prisma on SQLite) and
+ * `npx prisma migrate deploy` once on the server.
  *
- * DB_ENGINE=prisma with a file: URL runs the same Prisma path on SQLite
- * (needs @prisma/adapter-better-sqlite3 + a client generated from
- * schema.sqlite.prisma) — used to test the Prisma path without a MySQL server.
+ * Uses native Prisma 6 Client directly (no mismatched Prisma 7 driver adapters).
  * ------------------------------------------------------------------------- */
 
 function isMysqlUrl(url) {
@@ -1204,9 +1249,7 @@ function mysqlConfigFromUrl(url) {
     database: decodeURIComponent(u.pathname.replace(/^\//, '')),
     connectionLimit: Number(q.get('connection_limit') || process.env.DB_POOL_SIZE || 10),
     connectTimeout: Number(q.get('connect_timeout') || 10) * 1000,
-    // MySQL 8 default auth (caching_sha2_password) over plain TCP needs the server key.
     allowPublicKeyRetrieval: true,
-    // Return DATETIME as JS Date in UTC, like Prisma's own engine.
     timezone: 'Z',
   }
 }
@@ -1217,19 +1260,13 @@ function createPrismaClient() {
   try {
     ;({ PrismaClient } = require('@prisma/client'))
   } catch (e) {
-    throw new Error('Prisma Client is not generated. Run `npx prisma generate` (see docs/DEPLOY_LEARN_ALOEDUCATION.md). ' + e.message)
+    throw new Error('Prisma Client is not generated. Run `npx prisma generate`. ' + e.message)
   }
-  let adapter
-  if (isMysqlUrl(url)) {
-    const { PrismaMariaDb } = require('@prisma/adapter-mariadb')
-    adapter = new PrismaMariaDb(mysqlConfigFromUrl(url))
-  } else {
-    getSqlite() // make sure the SQLite file + tables exist
-    const { PrismaBetterSQLite3 } = require('@prisma/adapter-better-sqlite3')
-    adapter = new PrismaBetterSQLite3({ url: 'file:' + resolveDbPath() })
+  if (!isMysqlUrl(url)) {
+    getSqlite() // ensure the SQLite file + tables exist before Prisma connects
   }
   const log = process.env.PRISMA_LOG ? process.env.PRISMA_LOG.split(',') : ['warn', 'error']
-  return new PrismaClient({ adapter, log })
+  return new PrismaClient({ log })
 }
 
 function getPrismaClient() {
@@ -1237,6 +1274,14 @@ function getPrismaClient() {
   const g = globalThis
   if (!g.__fcPrisma) g.__fcPrisma = createPrismaClient()
   return g.__fcPrisma
+}
+
+function ensureInitialized() {
+  if (wantsPrisma()) {
+    return getPrismaClient()
+  }
+  getSqlite()
+  return sqlitePrisma
 }
 
 // Lazy: the client is only created on first use, so `next build` and tooling
@@ -1255,4 +1300,13 @@ const prisma = wantsPrisma()
     )
   : sqlitePrisma
 
-module.exports = { prisma, db: prisma, default: prisma, getSqlite, appRoot, wantsPrisma, mysqlConfigFromUrl }
+module.exports = {
+  prisma,
+  db: prisma,
+  default: prisma,
+  getSqlite,
+  appRoot,
+  wantsPrisma,
+  mysqlConfigFromUrl,
+  ensureInitialized,
+}
