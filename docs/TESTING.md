@@ -55,6 +55,7 @@ One file per finding class, written to fail if the vulnerability returns:
 | `jara-governance-hardening.test.ts` | destination-validated AI locality, donor rate-limit 429 enforcement, tool kill-switch & sanitization, Jara admin lockdown, group responder fan-out |
 | `ops-and-runtime-hardening.test.ts` | Dockerfiles (`ws-token.cjs`), Caddy/Compose upstream parameterization, WAL-safe chmod-600 backup/restore scripts, upload filename sanitization, scheduled message filtering, WebRTC health 503 reporting |
 | `realtime-and-frontend-hardening.test.ts` | WebRTC `/api/webrtc/config` ICE/TURN fetch, `CallView` `onEnd` ref & `call:answer`, `Sidebar` real presence & sign-out disconnect, `ChatView` cursor pagination & in-place reactions, `/api/presence` dual timestamp sync, `socket-server.js` CORS/Redis/presence/call/scheduled-delivery hardening |
+| `pr27-audit-closures.test.ts` | Archive #30 (`XTransformPort` absent from both Caddyfiles), Web Push DNS-rebinding pinned `https.Agent` (`createPinnedHttpsAgent`), true streaming file download (`createReadStream` + bounded `validateUploadHeader`, no `readFile()`), live `ai-gateway.ts` private-data locality & opt-in fallback via `aiChat()`, live `ai-identity.ts` authorization & disclosure in `jara-responder.ts` |
 | `schema-variants.test.cjs` | the generated MySQL schema stays valid without needing Prisma's engine: no TEXT column is indexed or unique, indexed strings stay bounded, every variant keeps the canonical models and relation names, the migration indexes only bounded columns, and the generator refuses to emit a wide-text indexed column |
 
 ### `tests/integration/*.test.cjs` — integration
@@ -72,6 +73,7 @@ touches `DATABASE_URL`, a real mailbox or a real AI provider.
 | `polls.test.cjs` | poll creation validation (blank/duplicate/too many options, past expiry, non-member), participant-only voting and reads, option-range checks, concurrent votes collapsing to one, expiry closing a poll while preserving its tally |
 | `socket-authz.test.cjs` | handshake rejects missing/expired/revoked tokens, event authorization, scoped presence |
 | `socket-conversation.test.cjs` | the conversation protocol the chat UI speaks: `message:send` with a `conversationId` is stored **with** that id and delivered to every member, a non-member is refused, `message:react` toggles and broadcasts, `typing:start`/`typing:stop` reach the peer, `message:read` advances `lastReadAt`, and `message:delete` reaches all members |
+| `streaming-orphan-backup.test.cjs` | live HTTP streaming downloads (`HEAD`, chunked `GET`, concurrent `206` byte ranges, `416`, `401`/`403` authz), dry-run orphan-file audit (`scripts/audit-orphan-files.mjs`) across all 6 classifications + `--delete` refusal, and isolated WAL-safe SQLite `scripts/backup.sh` + `scripts/restore.sh` round-trip (`chmod 600`, `.env` exclusion, `--dry-run`, full recovery) |
 | `friends.test.cjs`, `security.test.cjs` | friend request/accept contract, blocked and unauthorized access paths |
 
 ### `tests/e2e/*.spec.ts` — Playwright
@@ -121,14 +123,14 @@ Last full local run on this branch:
 | --- | --- |
 | `npm run env:check` | PASS |
 | `npm run typecheck` | 0 errors |
-| `npm run lint` | 0 errors (core JS/TS/React safety rules enabled) |
+| `npm run lint` | 0 errors (core JS/TS/React safety rules enabled, including `socket-server.js`) |
 | `npm run schema:check` | PASS (53 canonical models, 599 columns, variants, metadata, DDL, MySQL migration, drift, parity) |
 | `node --check socket-server.js` | PASS |
 | `node scripts/check-docker-manifest.mjs` | PASS (2 Dockerfiles verified) |
 | `npm run test:unit` | 51/51 pass |
-| `npm run test:security` | 146/146 pass |
+| `npm run test:security` | 151/151 pass |
 | `npm run build` | clean standalone build |
-| `npm run test:integration` | 60/60 pass |
+| `npm run test:integration` | 63/63 pass |
 | `npm run test:e2e` | **not run locally** (no Chromium in sandbox); executed in CI (`.github/workflows/ci.yml`) |
 
 Integration tests need a fresh standalone build; each run logs the additive

@@ -37,6 +37,14 @@ This document summarizes the P0–P2 security, database, realtime, frontend, and
 - Removed 19 unused production packages (including incompatible Prisma 7 adapters) while preserving all CI-locked runtime versions (`next@16.4.6`, `react@19.3.1`, `socket.io@4.8.4`, `prisma@6.19.3`), moved `@types/bcryptjs` to `devDependencies`, and renamed the package to `friendconnect`.
 - Re-enabled core JS/TS/React safety rules in `eslint.config.mjs` (0 errors), aligned `deploy/.env.example`, and hardened `scripts/dev-all.cjs`.
 
+### 8. Independent PR #27 Audit Closures (2026-11-28)
+- **Archive #30 Caddy proxy bypass**: Removed `localhost:{query.XTransformPort}` arbitrary-port proxying from root `Caddyfile` and removed the dead `@realtime query XTransformPort=3003` matcher from `Caddyfile.production`, leaving explicit `/socket.io*` as the sole external Socket.IO route.
+- **Web Push DNS-rebinding TOCTOU**: Added `createPinnedHttpsAgent()` in `src/lib/url-safety.ts` and passed `{ agent: pinnedAgent, timeout: 10_000, TTL: 60 }` with `finally { pinnedAgent?.destroy() }` in `src/lib/push.ts`.
+- **True streaming file downloads (Matrix #27)**: Added bounded 64 KB `validateUploadHeader()` in `src/lib/upload-security.cjs` and refactored `src/app/api/files/[id]/route.ts` to authorize (`401`/`403`) before disk I/O, stream via `fs.createReadStream()` + backpressure-aware Web `ReadableStream` with client-abort FD cleanup (`req.signal` / `cancel()`), and serve `HEAD`, `GET`, `206 Partial Content`, and `416`.
+- **Dry-run orphan-file lifecycle audit (Matrix #26)**: Created read-only `scripts/audit-orphan-files.mjs` (`npm run files:audit`) auditing all 15 URL/file-bearing schema models across `active`, `shared`, `retained`, `temporary`, `orphan_candidate`, and `missing_on_disk`, refusing destructive flags (`--delete`/`--prune`) with exit code 2.
+- **Live Jara gateway & identity integration (Phases A & B)**: Wired `src/lib/ai-gateway.ts` into `src/lib/ai.ts` (`aiChat` / `aiChatWithMetadata`) and wired `src/lib/ai-identity.ts` (`authorize`, `publicAIIdentity`, `MODE_DEFAULT_SCOPES`, `db.block`) into `src/lib/jara-responder.ts`.
+- **Crosswalk, legacy inventory & hygiene**: Added `docs/audit/FINDINGS_CROSSWALK.md` (preserving both 30-item lists verbatim, incl. Archive #22 & #30), `docs/audit/LEGACY_INVENTORY.md`, `.nvmrc` (`22.23.4`), enabled ESLint coverage on `socket-server.js`, and added regression + live integration tests (`tests/security/pr27-audit-closures.test.ts`, `tests/integration/streaming-orphan-backup.test.cjs`).
+
 ## Local Verification Summary
 
 | Check | Result |
@@ -45,9 +53,9 @@ This document summarizes the P0–P2 security, database, realtime, frontend, and
 | `npm run schema:check` | PASS (53 models, 599 columns, 0 drift, parity PASS) |
 | `node --check socket-server.js` | PASS |
 | `node scripts/check-docker-manifest.mjs` | PASS (2 Dockerfiles) |
-| `npm run lint` | PASS (0 errors) |
+| `npm run lint` | PASS (0 errors, incl. `socket-server.js`) |
 | `npm run typecheck` | PASS (0 errors) |
 | `npm run test:unit` | PASS (51/51) |
-| `npm run test:security` | PASS (146/146) |
+| `npm run test:security` | PASS (151/151) |
 | `npm run build` | PASS (standalone build) |
-| `npm run test:integration` | PASS (60/60) |
+| `npm run test:integration` | PASS (63/63) |

@@ -13,10 +13,10 @@ Set ONE of these in .env:
 - `AI_API_KEY` + `AI_MODEL` + `OPENAI_BASE_URL` — custom provider
 
 ## Components
-- `src/components/fc/ai/AIPanel.tsx` — slide-in AI assistant panel
+- `src/components/jara/JaraChat.tsx` — active Jara AI conversation view (legacy unmounted `src/components/fc/ai/AIPanel.tsx` removed in PR #27 `5220d57`)
 
-## Security
-- All endpoints require authentication
-- Rate limited (20 requests/min/user)
-- AI outputs treated as untrusted
-- No automatic action without user approval
+## Security & Locality Policy
+- All endpoints require authentication and per-user rate limiting
+- `src/lib/ai.ts` routes through `src/lib/ai-gateway.ts` with local-first preference and destination-validated private-data locality (external cloud endpoints refuse private content unless `AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true`)
+- Cross-provider fallback is opt-in only (`allowFallback: true`) across explicitly allowed providers
+- AI outputs treated as untrusted; no automatic action without user approval

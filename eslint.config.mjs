@@ -57,7 +57,6 @@ const eslintConfig = [
       "examples/**",
       "skills",
       "ecosystem.config.cjs",
-      "socket-server.js",
       "scripts/**/*.cjs",
       "scripts/**/*.js",
       "tests/**/*.cjs",
