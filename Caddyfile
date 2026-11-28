@@ -1,10 +1,10 @@
-:81 {
-	@transform_port_query {
-		query XTransformPort=*
-	}
+# Local / preview reverse proxy for FriendConnect.
+# Routes /socket.io* to Socket.IO and all other traffic to Next.js.
+# Do NOT proxy attacker-controlled query parameters or dynamic ports.
 
-	handle @transform_port_query {
-		reverse_proxy localhost:{query.XTransformPort} {
+:81 {
+	handle /socket.io* {
+		reverse_proxy {$SOCKET_UPSTREAM:localhost:3003} {
 			header_up Host {host}
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}
@@ -13,7 +13,7 @@
 	}
 
 	handle {
-		reverse_proxy localhost:3000 {
+		reverse_proxy {$APP_UPSTREAM:localhost:3000} {
 			header_up Host {host}
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}

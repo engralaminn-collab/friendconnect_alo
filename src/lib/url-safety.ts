@@ -8,6 +8,7 @@
  */
 
 import dns from 'node:dns/promises'
+import https from 'node:https'
 import net from 'node:net'
 
 export type LookupFn = (
@@ -334,4 +335,52 @@ export async function safeOutboundFetch(
     return { response: res, bodyText }
   }
   throw new Error('Blocked outbound URL: too many redirects')
+}
+
+/**
+ * Create an `https.Agent` whose DNS lookup is pinned to already-validated
+ * public IP address(es) for `expectedHostname`. This closes the DNS-rebinding
+ * TOCTOU gap between `validateExternalUrl()` and the actual TLS socket connect
+ * (for example inside `web-push`, which performs its own `https.request`).
+ */
+export function createPinnedHttpsAgent(
+  expectedHostname: string,
+  resolvedAddresses: readonly string[],
+): https.Agent {
+  const normalizedExpected = expectedHostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  const validEntries = resolvedAddresses
+    .map((addr) => addr.trim().replace(/^\[|\]$/g, ''))
+    .filter((addr) => {
+      const family = net.isIP(addr)
+      return (family === 4 || family === 6) && !isPrivateOrReservedIp(addr)
+    })
+    .map((address) => ({ address, family: net.isIP(address) as 4 | 6 }))
+
+  if (!normalizedExpected || validEntries.length === 0) {
+    throw new Error('Cannot create pinned HTTPS agent without a validated public IP address')
+  }
+
+  return new https.Agent({
+    keepAlive: false,
+    lookup(hostname, options, callback) {
+      const cb = typeof options === 'function' ? options : callback
+      const opts = typeof options === 'object' && options !== null ? options : {}
+      const reqHost = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+      if (reqHost !== normalizedExpected) {
+        cb(new Error(`Blocked outbound lookup for unexpected host: ${reqHost}`), '', 4)
+        return
+      }
+      const requestedFamily = typeof opts.family === 'number' && (opts.family === 4 || opts.family === 6) ? opts.family : 0
+      const matching = requestedFamily ? validEntries.filter((e) => e.family === requestedFamily) : validEntries
+      if (matching.length === 0) {
+        cb(new Error('No validated public IP address matches requested address family'), '', 4)
+        return
+      }
+      if (opts.all) {
+        ;(cb as unknown as (err: null, addrs: Array<{ address: string; family: 4 | 6 }>) => void)(null, matching)
+        return
+      }
+      cb(null, matching[0].address, matching[0].family)
+    },
+  })
 }

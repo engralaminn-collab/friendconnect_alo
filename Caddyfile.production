@@ -30,17 +30,6 @@
 		}
 	}
 
-	# Sandbox/gateway compatibility
-	@realtime query XTransformPort=3003
-	handle @realtime {
-		reverse_proxy {$SOCKET_UPSTREAM:127.0.0.1:3003} {
-			header_up Host {host}
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-			header_up X-Real-IP {remote_host}
-		}
-	}
-
 	@api_health path /api/health /api/metrics /api/webrtc/health
 	handle @api_health {
 		reverse_proxy {$APP_UPSTREAM:127.0.0.1:3012}

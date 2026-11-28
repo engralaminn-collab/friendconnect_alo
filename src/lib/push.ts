@@ -1,9 +1,14 @@
+import type https from 'node:https'
 import { logger } from '@/lib/logger'
-import { validateExternalUrl } from '@/lib/url-safety'
+import { createPinnedHttpsAgent, validateExternalUrl } from '@/lib/url-safety'
 
 type WebPush = {
   setVapidDetails: (subject: string, publicKey: string, privateKey: string) => void
-  sendNotification: (sub: unknown, payload: string, options?: { timeout?: number; TTL?: number }) => Promise<unknown>
+  sendNotification: (
+    sub: unknown,
+    payload: string,
+    options?: { timeout?: number; TTL?: number; agent?: https.Agent },
+  ) => Promise<unknown>
 }
 
 let _webpush: WebPush | null = null
@@ -52,16 +57,21 @@ export async function sendPushNotification(
 
   const webpush = initWebPush()
   if (!webpush) return { ok: false, error: 'web-push not configured' }
+
+  let pinnedAgent: https.Agent | undefined
   try {
+    pinnedAgent = createPinnedHttpsAgent(check.url.hostname, check.resolvedAddresses)
     await webpush.sendNotification(
       { endpoint: check.url.toString(), keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
       JSON.stringify(payload),
-      { timeout: 10_000, TTL: 60 },
+      { timeout: 10_000, TTL: 60, agent: pinnedAgent },
     )
     return { ok: true }
   } catch (e: unknown) {
     const err = e as Error & { statusCode?: number }
     logger.error('push send failed', { error: err?.message, endpoint: subscription.endpoint.slice(0, 50) })
     return { ok: false, error: err?.message, statusCode: err?.statusCode }
+  } finally {
+    pinnedAgent?.destroy()
   }
 }
