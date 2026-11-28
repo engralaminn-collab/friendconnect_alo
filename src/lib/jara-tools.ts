@@ -257,7 +257,8 @@ async function toolWebSearch(args: Record<string, unknown>): Promise<ToolResult>
       : await searchViaBrave(process.env.JARA_BRAVE_API_KEY as string, query, limit)
     return { ok: true, tool: 'web_search', output: { query, provider, results } }
   } catch (e: any) {
-    return { ok: false, tool: 'web_search', error: `Search provider failed: ${e?.message || e}`, httpStatus: 502 }
+    console.warn('[jara-tools] web_search provider error:', e?.message || e)
+    return { ok: false, tool: 'web_search', error: 'Search provider is currently unavailable.', httpStatus: 502 }
   }
 }
 
@@ -320,7 +321,8 @@ async function toolWeather(args: Record<string, unknown>): Promise<ToolResult> {
       },
     }
   } catch (e: any) {
-    return { ok: false, tool: 'weather', error: `Weather lookup failed: ${e?.message || e}`, httpStatus: 502 }
+    console.warn('[jara-tools] weather lookup error:', e?.message || e)
+    return { ok: false, tool: 'weather', error: 'Weather service is currently unavailable.', httpStatus: 502 }
   }
 }
 
@@ -342,7 +344,8 @@ async function toolRemember(args: Record<string, unknown>, ctx: ToolContext): Pr
     })
     return { ok: true, tool: 'remember', output: { key: row.key, stored: true } }
   } catch (e: any) {
-    return { ok: false, tool: 'remember', error: `Memory store failed: ${e?.message || e}`, httpStatus: 500 }
+    console.warn('[jara-tools] remember error:', e?.message || e)
+    return { ok: false, tool: 'remember', error: 'Unable to store memory note right now.', httpStatus: 500 }
   }
 }
 
@@ -362,7 +365,8 @@ async function toolRecall(args: Record<string, unknown>, ctx: ToolContext): Prom
       output: { memories: filtered.slice(0, 10).map((row: any) => ({ key: row.key, value: row.value, updatedAt: row.updatedAt })) },
     }
   } catch (e: any) {
-    return { ok: false, tool: 'recall_memory', error: `Memory recall failed: ${e?.message || e}`, httpStatus: 500 }
+    console.warn('[jara-tools] recall error:', e?.message || e)
+    return { ok: false, tool: 'recall_memory', error: 'Unable to recall memory notes right now.', httpStatus: 500 }
   }
 }
 

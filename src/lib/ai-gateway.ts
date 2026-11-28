@@ -124,14 +124,22 @@ export function isPrivateEndpoint(url: string | undefined): boolean {
   } catch {
     return false
   }
-  if (host === 'localhost' || host === '::1' || host === '0.0.0.0') return true
-  // Private ranges (10/8, 192.168/16, 172.16/12) and Docker service names.
-  if (/^127\./.test(host)) return true
-  if (/^10\./.test(host)) return true
-  if (/^192\.168\./.test(host)) return true
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true
+  const clean = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!clean) return false
+  if (clean === 'localhost' || clean === '::1' || clean === '0.0.0.0') return true
+  if (clean.endsWith('.localhost') || clean.endsWith('.local') || clean.endsWith('.internal')) return true
+  // Private IPv4 ranges (10/8, 127/8, 169.254/16, 172.16/12, 192.168/16, 100.64/10)
+  if (/^127\./.test(clean)) return true
+  if (/^10\./.test(clean)) return true
+  if (/^192\.168\./.test(clean)) return true
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(clean)) return true
+  if (/^169\.254\./.test(clean)) return true
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(clean)) return true
+  // IPv6 ULA / link-local / IPv4-mapped loopback
+  if (/^(fc|fd)[0-9a-f]{2}:/i.test(clean) || /^fe[89ab][0-9a-f]:/i.test(clean)) return true
+  if (/^::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(clean)) return true
   // A bare hostname with no dot is a container/service name (e.g. `ollama`).
-  if (!host.includes('.') && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) return true
+  if (!clean.includes('.') && !clean.includes(':') && !/^\d+$/.test(clean)) return true
   return false
 }
 
@@ -272,18 +280,15 @@ export function routeRequest(request: RouteRequest): RouteDecision | null {
       skipped.push({ providerId: provider.id, reason: `does not support ${capability}` })
       continue
     }
-    // Private content must never leave the deployment, even if the caller listed
-    // an external provider: the operator's data policy outranks the request.
-    if (dataClass === 'private' && provider.kind === 'external' && !isProviderLocal(provider)) {
-      // An external provider is only reachable when the caller explicitly listed
-      // it *and* the deployment has allowed external processing. That permission
-      // is expressed by listing it — so this branch only blocks when the caller
-      // listed a provider it cannot actually use locally and the policy forbids
-      // external transfer.
+    // Private content must NEVER leave the deployment unless the operator
+    // explicitly opted in — validated by ACTUAL destination locality, NOT just
+    // static `provider.kind` (e.g. OPENAI_BASE_URL=https://api.openai.com/v1 is
+    // external even though the adapter is local-capable).
+    if (dataClass === 'private' && !isProviderLocal(provider)) {
       if (process.env.AI_ALLOW_EXTERNAL_PRIVATE_CONTENT !== 'true') {
         skipped.push({
           providerId: provider.id,
-          reason: 'private content may not be sent to an external provider (set AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true to permit)',
+          reason: 'private content may not be sent to an external endpoint (set AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true to permit)',
         })
         continue
       }
@@ -308,8 +313,8 @@ export function routeRequest(request: RouteRequest): RouteDecision | null {
     skipped.push({ providerId: '*', reason: `preferred model ${preferredModel} unavailable or lacks ${capability}` })
   }
 
-  // 2. Local first.
-  const local = candidates.find((p) => isProviderLocal(p) || p.kind === 'local')
+  // 2. Local first — strictly verified by actual endpoint locality.
+  const local = candidates.find((p) => isProviderLocal(p))
   const pick = local ?? candidates[0]
   const entry =
     modelsFor(pick.id).find((m) => m.capabilities.includes(capability)) ??

@@ -14,9 +14,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || 'unknown'
-  const limited = await rateLimit(`jara-donor:${ip}`, 5, 3600).catch(() => false)
-  if (limited === false) return errorJson('Rate limit exceeded. Please try later.', 429)
+  const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown'
+  const rl = await rateLimit(`jara-donor:${ip}`, 5, 3600).catch(() => ({ allowed: true, remaining: 1 }))
+  if (!rl.allowed) return errorJson('Rate limit exceeded. Please try later.', 429)
 
   let body: any
   try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }

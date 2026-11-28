@@ -94,11 +94,18 @@ function isDeletedForEveryone(message: { deletedFor?: string | null }): boolean 
   return String(message.deletedFor || '').split(',').includes('everyone')
 }
 
-/** Users that should see the reply: the whole conversation, or just the DM peer. */
-async function audienceFor(message: SourceMessage): Promise<string[]> {
+/** Users that should see the reply: conversation members, group members, or DM peer. */
+export async function audienceFor(message: SourceMessage): Promise<string[]> {
   if (message.conversationId) {
     const members = await db.conversationMember
       .findMany({ where: { conversationId: message.conversationId }, select: { userId: true } })
+      .catch(() => [])
+    const ids = members.map((m: { userId: string }) => m.userId).filter((id: string) => id !== JARA_ID)
+    return ids.length ? ids : [message.senderId]
+  }
+  if (message.groupId) {
+    const members = await db.groupMember
+      .findMany({ where: { groupId: message.groupId }, select: { userId: true } })
       .catch(() => [])
     const ids = members.map((m: { userId: string }) => m.userId).filter((id: string) => id !== JARA_ID)
     return ids.length ? ids : [message.senderId]
@@ -272,13 +279,14 @@ async function persistReply(
 }
 
 async function alreadyAnswered(sourceMessageId: string): Promise<boolean> {
-  const existing = await db.message
+  // Primary indexed lookup: persistReply always writes senderId=JARA_ID & replyToId=sourceMessageId
+  const byReply = await db.message
     .findFirst({
-      where: { senderId: JARA_ID, metadata: { contains: `"sourceMessageId":"${sourceMessageId}"` } },
+      where: { senderId: JARA_ID, replyToId: sourceMessageId },
       select: { id: true },
     })
     .catch(() => null)
-  return Boolean(existing)
+  return Boolean(byReply)
 }
 
 async function reply(sourceMessageId: string): Promise<JaraReplyOutcome> {
