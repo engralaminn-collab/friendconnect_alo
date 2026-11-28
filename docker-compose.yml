@@ -42,6 +42,7 @@ services:
     environment:
       NODE_ENV: production
       SOCKET_PORT: 3003
+      APP_INTERNAL_URL: http://app:3000
       DATABASE_URL: file:./db/custom.db
       REDIS_URL: redis://redis:6379
     ports:
@@ -84,6 +85,8 @@ services:
       - "443:443"
     environment:
       APP_DOMAIN: ${APP_DOMAIN:-localhost}
+      APP_UPSTREAM: app:3000
+      SOCKET_UPSTREAM: socket:3003
     volumes:
       - ./Caddyfile.production:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

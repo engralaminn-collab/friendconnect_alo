@@ -72,7 +72,10 @@ export async function GET(req: NextRequest) {
         },
       })
       return json({
-        messages: filterMessagesVisibleToUser<any>(messages, me.id).reverse().map((m) => ({
+        messages: filterMessagesVisibleToUser<any>(messages, me.id)
+          .filter((m) => m.status !== 'CANCELLED' && (!m.scheduledFor || new Date(m.scheduledFor) <= now))
+          .reverse()
+          .map((m) => ({
           id: m.id,
           senderId: m.senderId,
           senderName: m.sender.name,
@@ -162,9 +165,14 @@ export async function GET(req: NextRequest) {
         stars: { where: { userId: me.id }, select: { userId: true } },
       },
     })
-    // filter out expired disappearing messages + not-yet-due scheduled messages in JS
+    // filter out cancelled, expired disappearing, and not-yet-due scheduled messages
     const filtered = filterMessagesVisibleToUser<any>(messages, me.id)
-      .filter((m) => (!m.expiresAt || m.expiresAt > now) && (!m.scheduledFor || m.scheduledFor <= now))
+      .filter(
+        (m) =>
+          m.status !== 'CANCELLED' &&
+          (!m.expiresAt || new Date(m.expiresAt) > now) &&
+          (!m.scheduledFor || new Date(m.scheduledFor) <= now),
+      )
     // Mark incoming as seen (only when not searching), and only if this user has
     // read receipts enabled. Finding 8: the socket path already honoured
     // `Profile.readReceipts`, but this REST path marked every thread SEEN

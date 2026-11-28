@@ -69,7 +69,7 @@ async function sanitizeRasterImage(buffer, mime) {
 
 function downloadHeaders(name, ext, mime) {
   const filename = safeDownloadName(name, ext)
-  const asciiFallback = filename.replace(/[^\\x20-\\x7e]/g, '_').replace(/["\\\\]/g, '_')
+  const asciiFallback = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
   return {
     'content-type': mime,
     'content-disposition': `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
