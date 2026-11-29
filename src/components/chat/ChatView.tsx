@@ -67,6 +67,7 @@ export function ChatView({
   const [messages, setMessages] = useState<MessageData[]>([])
   const [loading, setLoading] = useState(true)
   const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [replyingTo, setReplyingTo] = useState<MessageData | null>(null)
   const [editing, setEditing] = useState<MessageData | null>(null)
@@ -99,7 +100,9 @@ export function ChatView({
       const body = await r.json()
       const list = body.messages || []
       setMessages(list)
-      setHasMore(Boolean(body.hasMore ?? list.length >= 50))
+      const cursor = typeof body.nextCursor === "string" && body.nextCursor ? body.nextCursor : null
+      setNextCursor(cursor)
+      setHasMore(Boolean(cursor))
     } finally {
       setLoading(false)
     }
@@ -107,13 +110,15 @@ export function ChatView({
 
   const loadOlderMessages = useCallback(async () => {
     if (loadingOlder || !hasMore || messages.length === 0) return
-    const oldest = messages[0]
-    if (!oldest?.id) return
+    const anchor = nextCursor || messages[0]?.id
+    if (!anchor) return
     setLoadingOlder(true)
     try {
-      const r = await fetch(`/api/conversations/${conversation.id}/messages?limit=50&before=${encodeURIComponent(oldest.id)}`)
+      const r = await fetch(`/api/conversations/${conversation.id}/messages?limit=50&cursor=${encodeURIComponent(anchor)}`)
       const body = await r.json().catch(() => ({}))
       const older: MessageData[] = body.messages || []
+      const cursor = typeof body.nextCursor === "string" && body.nextCursor ? body.nextCursor : null
+      setNextCursor(cursor)
       if (older.length === 0) {
         setHasMore(false)
         return
@@ -123,11 +128,11 @@ export function ChatView({
         const fresh = older.filter((m) => !seen.has(m.id))
         return [...fresh, ...prev]
       })
-      setHasMore(Boolean(body.hasMore ?? older.length >= 50))
+      setHasMore(Boolean(cursor))
     } finally {
       setLoadingOlder(false)
     }
-  }, [conversation.id, hasMore, loadingOlder, messages])
+  }, [conversation.id, hasMore, loadingOlder, messages, nextCursor])
 
   useEffect(() => {
     loadMessages()

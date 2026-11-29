@@ -46,7 +46,8 @@ test("Sidebar uses live presence instead of hardcoded online dots and disconnect
 test("ChatView supports cursor pagination and in-place reaction updates without full reload", () => {
   const chatView = read("src/components/chat/ChatView.tsx")
   assert.match(chatView, /Load older messages/)
-  assert.match(chatView, /before=\$\{encodeURIComponent\(oldest\.id\)\}/)
+  assert.match(chatView, /cursor=\$\{encodeURIComponent\(anchor\)\}/)
+  assert.match(chatView, /body\.nextCursor/)
   // handleReact should update messages locally rather than calling loadMessages()
   const reactFn = chatView.match(/const handleReact = async [\s\S]*?^  \}/m)
   assert.ok(reactFn, "expected handleReact function")

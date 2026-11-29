@@ -1137,6 +1137,14 @@ async function runJobs() {
     console.warn('[jobs] ringing calls', e.message)
   }
   try {
+    // Recover any scheduled messages whose worker crashed after claiming
+    // (`status: 'DELIVERING'`) before finalizing delivery, once the 60s lease expires.
+    const staleClaimCutoff = new Date(now.getTime() - 60_000)
+    await prisma.message.updateMany({
+      where: { status: 'DELIVERING', scheduledFor: { lte: now }, updatedAt: { lte: staleClaimCutoff } },
+      data: { status: 'SENT' },
+    }).catch(() => {})
+
     const due = await prisma.message.findMany({
       // Finding 9: cancelling a scheduled message sets `status` to CANCELLED
       // instead of deleting the row, so the audit trail survives. The `status:
@@ -1148,11 +1156,12 @@ async function runJobs() {
     for (const msg of due) {
       if (!msg.receiverId && !msg.groupId && !msg.conversationId) continue
       if (!msg.content && !msg.fileUrl) continue
-      // Atomically claim the row before delivering so multi-instance replicas
-      // cannot deliver the same scheduled message twice.
+      // Two-phase recoverable claim: transition atomically to 'DELIVERING'
+      // while retaining `scheduledFor` so a crash before emit is recovered on a
+      // subsequent tick, then finalize to `{ status: 'SENT', scheduledFor: null }`.
       const claimed = await prisma.message.updateMany({
         where: { id: msg.id, scheduledFor: { not: null }, status: 'SENT' },
-        data: { scheduledFor: null },
+        data: { status: 'DELIVERING', updatedAt: now },
       }).catch(() => ({ count: 0 }))
       if (!claimed.count) continue
 
@@ -1169,30 +1178,40 @@ async function runJobs() {
         createdAt: msg.createdAt.toISOString(),
         scheduled: true,
       }
+      let delivered = false
       if (msg.conversationId) {
         const members = await memberIdsOf(msg.conversationId)
         if (!members.includes(msg.senderId) || !(await canSendInConversation(prisma, msg.senderId, members))) {
-          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED' } }).catch(() => {})
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
           continue
         }
         for (const userId of members) emitToUser(userId, 'message:new', payload)
+        delivered = true
       } else if (msg.groupId) {
         const membership = await prisma.groupMember.findUnique({
           where: { groupId_userId: { groupId: msg.groupId, userId: msg.senderId } },
         }).catch(() => null)
         if (!membership) {
-          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED' } }).catch(() => {})
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
           continue
         }
         const members = await prisma.groupMember.findMany({ where: { groupId: msg.groupId }, select: { userId: true } }).catch(() => [])
         for (const m of members) emitToUser(m.userId, 'group:message:new', payload)
+        delivered = true
       } else if (msg.receiverId) {
         if (!(await canInteract(prisma, msg.senderId, msg.receiverId, 'messagePermission'))) {
-          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED' } }).catch(() => {})
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
           continue
         }
         emitToUser(msg.receiverId, 'message:new', payload)
         emitToUser(msg.senderId, 'message:new', payload)
+        delivered = true
+      }
+      if (delivered) {
+        await prisma.message.update({
+          where: { id: msg.id },
+          data: { status: 'SENT', scheduledFor: null },
+        }).catch(() => {})
       }
     }
   } catch (e) {

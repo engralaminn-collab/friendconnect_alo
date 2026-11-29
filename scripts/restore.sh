@@ -2,7 +2,7 @@
 # FriendConnect — Safe Restore Script
 # Restores database + uploads from a backup archive created by scripts/backup.sh.
 #
-# Usage: ./scripts/restore.sh <backup-file.tar.gz> [--dry-run] [--restore-env]
+# Usage: ./scripts/restore.sh <backup-file.tar.gz> [--dry-run] [--restore-env] [--force]
 set -euo pipefail
 umask 077
 
@@ -11,11 +11,13 @@ APP_DIR="${FRIENDCONNECT_DIR:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 BACKUP_FILE=""
 DRY_RUN=false
 RESTORE_ENV=false
+FORCE=false
 
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
     --restore-env) RESTORE_ENV=true ;;
+    --force) FORCE=true ;;
     -*) echo "Unknown option: $arg" >&2; exit 2 ;;
     *)
       if [ -z "$BACKUP_FILE" ]; then BACKUP_FILE="$arg"
@@ -121,6 +123,20 @@ elif [ -f "${BACKUP_ROOT}/database.sqlite" ]; then
     DB_FILE="${APP_DIR}/${DB_REL}"
   fi
   mkdir -p "$(dirname "$DB_FILE")"
+  # Guard against replacing a live SQLite database while app/socket still holds it open.
+  if [ "$FORCE" != true ] && [ -f "$DB_FILE" ]; then
+    OPEN_PIDS=""
+    if command -v fuser >/dev/null 2>&1; then
+      OPEN_PIDS="$(fuser "$DB_FILE" "${DB_FILE}-wal" "${DB_FILE}-shm" 2>/dev/null || true)"
+    elif command -v lsof >/dev/null 2>&1; then
+      OPEN_PIDS="$(lsof -t "$DB_FILE" "${DB_FILE}-wal" "${DB_FILE}-shm" 2>/dev/null || true)"
+    fi
+    if [ -n "$OPEN_PIDS" ]; then
+      echo "ERROR: SQLite database is currently open by running process(es): $OPEN_PIDS" >&2
+      echo "Stop the app and socket server before restoring to avoid WAL/SHM corruption (or pass --force only if you are certain)." >&2
+      exit 1
+    fi
+  fi
   # Remove stale WAL/SHM sidecars so SQLite does not replay old transactions over restored DB
   rm -f "${DB_FILE}-wal" "${DB_FILE}-shm"
   cp "${BACKUP_ROOT}/database.sqlite" "$DB_FILE"

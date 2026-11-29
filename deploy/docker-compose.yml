@@ -149,12 +149,13 @@ services:
       APP_INTERNAL_URL: http://app:3000
       # Served from the shared volume by both the app and the socket server.
       UPLOAD_DIR: /data/upload
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
     volumes:
       - uploads:/data/upload
     ports:
-      - "3000:3000"
+      - "${APP_BIND_HOST:-127.0.0.1}:3000:3000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s

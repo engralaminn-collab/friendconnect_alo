@@ -197,13 +197,24 @@ export function validatePassword(password: string): { valid: boolean; reason?: s
 // Math.random() version (finding #5) is not predictable-safe.
 export { generateOtp } from "./one-time-code"
 
-// Extract client IP from request headers (for rate limiting / audit)
+// Extract client IP from request headers (for rate limiting / audit).
+// Forwarded headers are only trusted when TRUST_PROXY=true (i.e. behind a
+// reverse proxy like Caddy that overwrites X-Real-IP / appends X-Forwarded-For).
+// When the app is reachable directly without a trusted proxy, ignoring spoofable
+// X-Forwarded-For headers prevents attackers from forging fresh rate-limit buckets.
 export function clientIp(req: Request): string {
-  const forwarded = req.headers.get("x-forwarded-for")
-  if (forwarded) return forwarded.split(",")[0].trim()
-  const real = req.headers.get("x-real-ip")
-  if (real) return real
-  const cf = req.headers.get("cf-connecting-ip")
-  if (cf) return cf
-  return "unknown"
+  const trustProxy = process.env.TRUST_PROXY === "true"
+  if (trustProxy) {
+    const real = req.headers.get("x-real-ip")?.trim()
+    if (real) return real
+    const cf = req.headers.get("cf-connecting-ip")?.trim()
+    if (cf) return cf
+    const forwarded = req.headers.get("x-forwarded-for")
+    if (forwarded) {
+      // Right-most hop is appended by the trusted proxy; left-most is client-spoofable.
+      const hops = forwarded.split(",").map((s) => s.trim()).filter(Boolean)
+      if (hops.length > 0) return hops[hops.length - 1]
+    }
+  }
+  return "direct"
 }

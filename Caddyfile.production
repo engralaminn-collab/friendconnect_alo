@@ -1,5 +1,6 @@
 # FriendConnect — Production Caddyfile
-# Works both on bare-metal/PM2 hosts (defaults: 127.0.0.1:3012 & 127.0.0.1:3003)
+# Works both on bare-metal/PM2 hosts (defaults: 127.0.0.1:3000 & 127.0.0.1:3003,
+# matching ecosystem.config.cjs and .env.example; override APP_UPSTREAM if PM2 uses another port)
 # and inside Docker Compose (via APP_UPSTREAM=app:3000, SOCKET_UPSTREAM=socket:3003).
 # Caddy auto-provisions HTTPS via Let's Encrypt.
 
@@ -32,11 +33,11 @@
 
 	@api_health path /api/health /api/metrics /api/webrtc/health
 	handle @api_health {
-		reverse_proxy {$APP_UPSTREAM:127.0.0.1:3012}
+		reverse_proxy {$APP_UPSTREAM:127.0.0.1:3000}
 	}
 
 	handle {
-		reverse_proxy {$APP_UPSTREAM:127.0.0.1:3012} {
+		reverse_proxy {$APP_UPSTREAM:127.0.0.1:3000} {
 			header_up Host {host}
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}

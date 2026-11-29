@@ -176,3 +176,47 @@ test('Phase B: jara-responder enforces ai-identity authorization and embeds expl
   assert.equal(pub.displayName, 'Jara')
   assert.match(pub.disclosure, /AI/i)
 })
+
+test('PR #27 review closures: Caddyfile port alignment, WS token reconnect refresh, recoverable scheduled claims, TRUST_PROXY clientIp, SQLite quiesce guard', async () => {
+  // 1. Caddyfile.production default APP_UPSTREAM matches ecosystem.config.cjs / .env.example (:3000)
+  const caddyProd = read('Caddyfile.production')
+  assert.match(caddyProd, /\{\$APP_UPSTREAM:127\.0\.0\.1:3000\}/)
+  assert.doesNotMatch(caddyProd, /127\.0\.0\.1:3012/)
+
+  // 2. Socket.IO client refreshes short-lived WS token dynamically on reconnect
+  const socketClient = read('src/lib/socket.ts')
+  assert.match(socketClient, /auth:\s*\(cb\)\s*=>/)
+  assert.match(socketClient, /\/api\/auth\/ws-token/)
+
+  // 3. Scheduled-message claims transition through crash-recoverable DELIVERING state
+  const socketServer = read('socket-server.js')
+  assert.match(socketServer, /status:\s*'DELIVERING'/)
+  assert.match(socketServer, /staleClaimCutoff/)
+
+  // 4. clientIp ignores spoofed X-Forwarded-For unless TRUST_PROXY=true
+  const { clientIp } = await import('../../src/lib/auth')
+  const prevTrust = process.env.TRUST_PROXY
+  try {
+    delete process.env.TRUST_PROXY
+    const spoofedReq = new Request('http://localhost/api/auth/register', {
+      headers: { 'x-forwarded-for': '203.0.113.1, 198.51.100.9' },
+    })
+    assert.equal(clientIp(spoofedReq), 'direct')
+
+    process.env.TRUST_PROXY = 'true'
+    assert.equal(clientIp(spoofedReq), '198.51.100.9', 'when trusted, use right-most proxy-appended IP, not left-most client header')
+    const realIpReq = new Request('http://localhost/api/auth/register', {
+      headers: { 'x-real-ip': '192.0.2.55', 'x-forwarded-for': '203.0.113.1' },
+    })
+    assert.equal(clientIp(realIpReq), '192.0.2.55')
+  } finally {
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY
+    else process.env.TRUST_PROXY = prevTrust
+  }
+
+  // 5. restore.sh guards against overwriting a live open SQLite DB
+  const restoreSh = read('scripts/restore.sh')
+  assert.match(restoreSh, /fuser|lsof/)
+  assert.match(restoreSh, /SQLite database is currently open/)
+})
+
