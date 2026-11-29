@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import {
@@ -6,6 +7,12 @@ import {
   verifyTelnyxWebhookSignature,
   verifyTwilioWebhookSignature,
 } from '@/lib/jara-sms-signature'
+import { getSmsCapability, isValidE164, normalizeSmsProvider, sendSmsViaProvider } from '@/lib/jara-sms'
+import {
+  isAgentSmsCommand,
+  isAllowedSuperAdminPhone,
+  runSuperAdminAgentCommand,
+} from '@/lib/engineering-agent/sms-bridge'
 
 async function recordInboundSms(config: any, payload: {
   from: string
@@ -46,7 +53,58 @@ async function recordInboundSms(config: any, payload: {
     },
   }).catch(() => {})
 
-  return isOptOut
+  // Super Admin SMS -> Coding Agent support bridge (fail-closed: requires BOTH
+  // verified webhook signature above AND explicit JARA_SUPER_ADMIN_SMS_NUMBERS allowlist).
+  let agentHandled = false
+  if (!isOptOut && isAgentSmsCommand(payload.text)) {
+    if (isAllowedSuperAdminPhone(payload.from)) {
+      const superAdmin = await db.user
+        .findFirst({
+          where: { role: { in: ['superadmin', 'admin'] } },
+          select: { id: true, role: true, username: true },
+        })
+        .catch(() => null)
+      if (superAdmin) {
+        const outcome = await runSuperAdminAgentCommand(superAdmin, payload.text, 'sms_webhook', payload.from)
+        agentHandled = true
+        const replyBody = outcome.reply.slice(0, 1500)
+        const provider = normalizeSmsProvider(config.provider)
+        const cap = getSmsCapability(config)
+        const fromSender = (config.senderId || payload.to || '').trim()
+        let replyStatus = 'recorded'
+        let replyProviderId: string | null = null
+        if (config.outboundEnabled && cap.outboundReady && isValidE164(fromSender) && isValidE164(payload.from)) {
+          const sent = await sendSmsViaProvider({
+            provider,
+            from: fromSender,
+            to: payload.from,
+            body: replyBody,
+            webhookSecret: config.webhookSecret,
+          }).catch(() => ({ status: 'failed', providerMessageId: null }))
+          replyStatus = sent.status
+          replyProviderId = sent.providerMessageId
+        }
+        await typedDb.jaraSmsMessage.create({
+          data: {
+            contactId: contact?.id || null,
+            direction: 'outbound',
+            fromNumber: fromSender || null,
+            toNumber: payload.from,
+            body: replyBody,
+            status: replyStatus,
+            provider,
+            providerMessageId: replyProviderId,
+            requiresApproval: false,
+            consentChecked: true,
+            createdBy: superAdmin.id,
+            metadata: JSON.stringify({ codingAgentReply: true, tool: outcome.tool || null, ok: outcome.ok }),
+          },
+        }).catch(() => {})
+      }
+    }
+  }
+
+  return { optOut: isOptOut, agentHandled }
 }
 
 export async function POST(req: NextRequest) {
@@ -88,8 +146,8 @@ export async function POST(req: NextRequest) {
     const providerMessageId = String(body.messageId || body.MessageSid || '').trim() || null
     if (!from || !text) return errorJson('Invalid SMS payload', 400)
 
-    const optOut = await recordInboundSms(config, { from, to, text, providerMessageId, provider: 'twilio' })
-    return json({ ok: true, optOut })
+    const res = await recordInboundSms(config, { from, to, text, providerMessageId, provider: 'twilio' })
+    return json({ ok: true, optOut: res.optOut, agentHandled: res.agentHandled })
   }
 
   if (provider === 'httpsms') {
@@ -115,8 +173,8 @@ export async function POST(req: NextRequest) {
     const providerMessageId = String(data.message_id || data.id || payload.id || '').trim() || null
     if (!from || !text) return errorJson('Invalid httpSMS payload', 400)
 
-    const optOut = await recordInboundSms(config, { from, to, text, providerMessageId, provider: 'httpsms' })
-    return json({ ok: true, optOut })
+    const res = await recordInboundSms(config, { from, to, text, providerMessageId, provider: 'httpsms' })
+    return json({ ok: true, optOut: res.optOut, agentHandled: res.agentHandled })
   }
 
   if (provider === 'telnyx') {
@@ -142,8 +200,8 @@ export async function POST(req: NextRequest) {
     const providerMessageId = String(msg?.id || parsed?.data?.id || '').trim() || null
     if (!from || !text) return errorJson('Invalid Telnyx SMS payload', 400)
 
-    const optOut = await recordInboundSms(config, { from, to, text, providerMessageId, provider: 'telnyx' })
-    return json({ ok: true, optOut })
+    const res = await recordInboundSms(config, { from, to, text, providerMessageId, provider: 'telnyx' })
+    return json({ ok: true, optOut: res.optOut, agentHandled: res.agentHandled })
   }
 
   return errorJson('Configured SMS provider does not support inbound webhooks.', 503)

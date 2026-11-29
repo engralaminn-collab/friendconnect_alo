@@ -4,7 +4,7 @@ import { errorJson, json } from '@/lib/serialize'
 import { featureGateFailure } from '@/lib/jara-route-guards'
 import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
-import { aiChat, isAIConfigured } from '@/lib/ai'
+import { aiChat, aiVisionChat, getVisionCapability, isAIConfigured, validateVisionImageDataUrl } from '@/lib/ai'
 import { buildJaraConversationContext } from '@/lib/ai-input'
 import { assertJaraEnabled } from '@/lib/jara-admin'
 import { rateLimit } from '@/lib/cache'
@@ -27,6 +27,9 @@ export async function POST(req: NextRequest) {
 
   const cap = getVoiceCapability()
   let transcript = ''
+  let imageDataUrl: string | null = null
+  let callMode: 'audio' | 'video' = 'audio'
+  let presentationMode = false
   const contentType = (req.headers.get('content-type') || '').toLowerCase()
 
   if (contentType.includes('multipart/form-data')) {
@@ -45,10 +48,22 @@ export async function POST(req: NextRequest) {
       const t = form.get('transcript') || form.get('text')
       if (typeof t === 'string') transcript = t
     }
+    const imgField = form.get('imageDataUrl')
+    if (typeof imgField === 'string' && imgField.trim()) imageDataUrl = imgField.trim()
+    if (form.get('callMode') === 'video') callMode = 'video'
+    if (form.get('presentationMode') === 'true') presentationMode = true
   } else {
     let body: any
     try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }
     transcript = typeof body.transcript === 'string' ? body.transcript : typeof body.text === 'string' ? body.text : ''
+    if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) imageDataUrl = body.imageDataUrl.trim()
+    if (body.callMode === 'video') callMode = 'video'
+    if (Boolean(body.presentationMode)) presentationMode = true
+  }
+
+  if (imageDataUrl) {
+    const check = validateVisionImageDataUrl(imageDataUrl)
+    if (!check.ok) return errorJson(check.error, 400)
   }
 
   if (!transcript.trim()) return errorJson('transcript required', 400)
@@ -92,10 +107,34 @@ export async function POST(req: NextRequest) {
   } catch {}
   if (!jaraConfig) jaraConfig = { ...JARA_DEFAULT_CONFIG, version: 1 }
 
-  const systemPrompt = `${buildJaraSystemPrompt(jaraConfig, 'voice')} Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
+  const visionCap = getVisionCapability()
+  const presentationGuidance = callMode === 'video'
+    ? (presentationMode
+        ? ' This is a live full-body office presentation video call where the user has placed their camera at presentation distance so they can be seen head-to-toe in formal office attire. Speak naturally and respectfully like a professional colleague/coach.'
+        : ' This is a live video call with Jara.')
+    : ''
+  const visionGuidance = imageDataUrl
+    ? (visionCap.configured
+        ? ' A live consented camera frame from the user is attached. Directly observe what is genuinely visible in the frame (appearance, hairstyle, formal office attire, posture, framing, lighting) and give warm, respectful, constructive, conversational feedback in the user’s language (Bangla, English, or Banglish). Never invent visual details you cannot clearly see.'
+        : ' The user enabled their live camera, but no multimodal vision model is configured on this server yet (set OLLAMA_VISION_MODEL=llama3.2-vision or an external vision model with AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true). Be transparent that you cannot see their camera frame right now while still answering helpfully.')
+    : ''
+
+  const systemPrompt = `${buildJaraSystemPrompt(jaraConfig, 'voice')}${presentationGuidance}${visionGuidance} Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
 
   try {
-    const reply = await aiChat(context, systemPrompt)
+    let reply = ''
+    let usedVision = false
+    if (imageDataUrl && visionCap.configured) {
+      try {
+        const vr = await aiVisionChat(context, imageDataUrl, systemPrompt)
+        reply = vr.content
+        usedVision = vr.usedVision
+      } catch {
+        reply = await aiChat(context, systemPrompt)
+      }
+    } else {
+      reply = await aiChat(context, systemPrompt)
+    }
     try {
       await typedDb.message.create({
         data: {
@@ -128,6 +167,9 @@ export async function POST(req: NextRequest) {
       reply,
       transcript: transcriptText,
       voiceMode: cap.mode,
+      callMode,
+      usedVision,
+      visionConfigured: visionCap.configured,
       ...(audioBase64 ? { audioBase64, audioMimeType, ttsProvider } : {}),
     })
   } catch {

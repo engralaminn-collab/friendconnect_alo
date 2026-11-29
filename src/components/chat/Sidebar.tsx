@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
-  Search, Users, MessageSquare, UserPlus, Settings, Bell, Moon, Sun, LogOut, Pin,
+  Search, Users, MessageSquare, UserPlus, Settings, Bell, Moon, Sun, LogOut, Pin, Download,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { signOut } from "next-auth/react"
@@ -168,6 +168,15 @@ export function Sidebar({
             <div className="text-xs text-muted-foreground truncate">@{currentUser.username}</div>
           </div>
         </button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="rounded-full"
+          onClick={() => window.dispatchEvent(new CustomEvent("fc:open-install-prompt"))}
+          title="Install FriendConnect on your device (no Play Store required)"
+        >
+          <Download className="w-4 h-4 text-emerald-600" />
+        </Button>
         <Button variant="ghost" size="icon" className="rounded-full relative" onClick={onOpenNotifications}>
           <Bell className="w-5 h-5" />
           {unreadNotifications > 0 && (

@@ -12,7 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { JaraAvatarPreview } from "./JaraAvatar"
 import { toast } from "sonner"
-import { Loader2, Check, X, Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send } from "lucide-react"
+import { Loader2, Check, X, Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send, Terminal, Power } from "lucide-react"
 
 export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
   const [live, setLive] = useState<any>(null)
@@ -35,27 +35,36 @@ export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
   const [smsCompose, setSmsCompose] = useState({ to: "", body: "" })
   const [smsSaving, setSmsSaving] = useState(false)
   const [smsSending, setSmsSending] = useState(false)
+  const [agentState, setAgentState] = useState<{ policy: any; recentAudit: any[] }>({ policy: null, recentAudit: [] })
+  const [agentRunning, setAgentRunning] = useState(false)
+  const [agentTool, setAgentTool] = useState("repo.git_status")
+  const [agentArg, setAgentArg] = useState("")
+  const [agentProposalPath, setAgentProposalPath] = useState("")
+  const [agentOutput, setAgentOutput] = useState<string>("")
 
   async function refresh() {
     setLoading(true)
     try {
-      const [liveR, propR, histR, healthR, smsR] = await Promise.all([
+      const [liveR, propR, histR, healthR, smsR, agentR] = await Promise.all([
         fetch("/api/jara/config"),
         fetch("/api/jara/proposals?limit=20"),
         fetch("/api/jara/history?limit=50"),
         fetch("/api/jara/health"),
         fetch("/api/jara/sms"),
+        fetch("/api/admin/engineering-agent"),
       ])
       const liveD = await liveR.json()
       const propD = await propR.json()
       const histD = await histR.json()
       const healthD = await healthR.json()
       const smsD = smsR.ok ? await smsR.json() : { config: null, capability: null, messages: [] }
+      const agentD = agentR.ok ? await agentR.json() : { policy: null, recentAudit: [] }
       setLive(liveD.config)
       setProposals(propD.proposals || [])
       setHistory({ logs: histD.logs || [], configs: histD.configs || [] })
       setHealth(healthD)
       setSmsState(smsD)
+      setAgentState(agentD)
       if (smsD.config) {
         setSmsForm({
           enabled: Boolean(smsD.config.enabled),
@@ -231,11 +240,12 @@ export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
       </div>
 
       <Tabs defaultValue="overview" className="flex-1 flex flex-col min-h-0">
-        <TabsList className="mx-4 mt-4 shrink-0 grid w-auto grid-cols-6">
+        <TabsList className="mx-4 mt-4 shrink-0 grid w-auto grid-cols-7">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="proposals">Proposals {pending.length > 0 && <Badge className="ml-1 bg-amber-500 text-white px-1 py-0 text-[10px]">{pending.length}</Badge>}</TabsTrigger>
           <TabsTrigger value="preview">Preview</TabsTrigger>
           <TabsTrigger value="sms">SMS</TabsTrigger>
+          <TabsTrigger value="coding-agent">Coding Agent</TabsTrigger>
           <TabsTrigger value="versions">Versions</TabsTrigger>
           <TabsTrigger value="audit">Audit</TabsTrigger>
         </TabsList>
@@ -590,6 +600,218 @@ export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
                 ))}
               </CardContent>
             </Card>
+            <Card className="border-violet-500/30 bg-violet-50/40 dark:bg-violet-950/20">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm flex items-center gap-2"><Terminal className="w-4 h-4 text-violet-600" /> Super Admin SMS → Coding Agent Bridge</CardTitle>
+                <CardDescription className="text-xs">
+                  Verify your Super Admin phone via <code className="font-mono">JARA_SUPER_ADMIN_SMS_NUMBERS=+880...</code> to control the audited Coding Agent via SMS or Jara chat.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="text-[11px] font-mono space-y-1 text-muted-foreground">
+                <div>AGENT STATUS — repository branch &amp; status</div>
+                <div>AGENT INSPECT src/app/page.tsx — inspect code safely (secrets blocked)</div>
+                <div>AGENT SEARCH JaraOfficeAvatar — search codebase</div>
+                <div>AGENT CHECK typecheck — run allowlisted check (typecheck/lint/schema:check/test:unit/test:security)</div>
+                <div>AGENT PROPOSE src/components/jara/JaraChat.tsx | Polish Jara UI — create audited proposal</div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="coding-agent" className="p-4 space-y-4">
+            <div className="grid md:grid-cols-2 gap-4">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center gap-2"><Terminal className="w-4 h-4 text-violet-600" /> Super Admin Coding Agent</CardTitle>
+                  <CardDescription className="text-xs">Sandboxed, audited, proposal-only engineering assistant supporting Jara &amp; FriendConnect</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant={agentState.policy?.enabled && !agentState.policy?.killSwitched ? "default" : "destructive"}>
+                      {agentState.policy?.enabled && !agentState.policy?.killSwitched ? "Agent Active" : "Disabled / Kill-Switched"}
+                    </Badge>
+                    <Badge variant="outline">Super Admin Only</Badge>
+                    <Badge variant="outline">Proposal-Only (No Auto-Merge/Deploy)</Badge>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      disabled={agentRunning}
+                      onClick={async () => {
+                        setAgentRunning(true)
+                        try {
+                          const r = await fetch("/api/admin/engineering-agent", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "tool", tool: "repo.git_status", args: {} }),
+                          })
+                          const d = await r.json()
+                          setAgentOutput(JSON.stringify(d, null, 2))
+                          if (!r.ok) toast.error(d.error || "Failed")
+                          else refresh()
+                        } finally { setAgentRunning(false) }
+                      }}
+                    >
+                      Git Status
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      disabled={agentRunning}
+                      onClick={async () => {
+                        setAgentRunning(true)
+                        try {
+                          const r = await fetch("/api/admin/engineering-agent", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "tool", tool: "repo.list_files", args: { dir: "src/components/jara" } }),
+                          })
+                          const d = await r.json()
+                          setAgentOutput(JSON.stringify(d, null, 2))
+                          if (!r.ok) toast.error(d.error || "Failed")
+                        } finally { setAgentRunning(false) }
+                      }}
+                    >
+                      List Jara UI
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      className="h-7 text-xs ml-auto"
+                      disabled={agentRunning}
+                      onClick={async () => {
+                        if (!confirm("Engage emergency kill switch to halt the Coding Agent?")) return
+                        setAgentRunning(true)
+                        try {
+                          const r = await fetch("/api/admin/engineering-agent", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "kill_switch", reason: "Engaged from Jara Config Center" }),
+                          })
+                          const d = await r.json()
+                          setAgentOutput(JSON.stringify(d, null, 2))
+                          toast.warning("Coding Agent emergency kill switch engaged")
+                          refresh()
+                        } finally { setAgentRunning(false) }
+                      }}
+                    >
+                      <Power className="w-3 h-3 mr-1" /> Kill Switch
+                    </Button>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    <Label className="text-xs">Tool</Label>
+                    <Select value={agentTool} onValueChange={setAgentTool}>
+                      <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="repo.git_status">repo.git_status — Repository status</SelectItem>
+                        <SelectItem value="repo.list_files">repo.list_files — List directory</SelectItem>
+                        <SelectItem value="repo.read_file">repo.read_file — Inspect source file</SelectItem>
+                        <SelectItem value="repo.search_code">repo.search_code — Search repository</SelectItem>
+                        <SelectItem value="checks.run_allowlisted">checks.run_allowlisted — Run allowlisted check</SelectItem>
+                        <SelectItem value="patch.propose">patch.propose — Create audited patch proposal</SelectItem>
+                      </SelectContent>
+                    </Select>
+
+                    {agentTool === "patch.propose" && (
+                      <Input
+                        className="h-8 text-xs"
+                        placeholder="Target file path (e.g. src/components/jara/JaraChat.tsx)"
+                        value={agentProposalPath}
+                        onChange={(e) => setAgentProposalPath(e.target.value)}
+                      />
+                    )}
+                    {agentTool !== "repo.git_status" && (
+                      <Input
+                        className="h-8 text-xs"
+                        placeholder={
+                          agentTool === "repo.read_file"
+                            ? "Relative path (e.g. src/components/jara/JaraChat.tsx)"
+                            : agentTool === "repo.list_files"
+                              ? "Directory (e.g. src/lib)"
+                              : agentTool === "repo.search_code"
+                                ? "Search term (e.g. JaraOfficeAvatar)"
+                                : agentTool === "checks.run_allowlisted"
+                                  ? "Check name: typecheck | lint | schema:check | test:unit | test:security"
+                                  : "Summary of proposed change"
+                        }
+                        value={agentArg}
+                        onChange={(e) => setAgentArg(e.target.value)}
+                      />
+                    )}
+                    <Button
+                      size="sm"
+                      className="w-full bg-violet-600 hover:bg-violet-700 text-white"
+                      disabled={agentRunning}
+                      onClick={async () => {
+                        setAgentRunning(true)
+                        try {
+                          const targetPath = agentProposalPath.trim() || "src/components/jara/JaraChat.tsx"
+                          const summaryText = agentArg.trim() || "Requested via Jara Configuration Center"
+                          const args: Record<string, unknown> =
+                            agentTool === "repo.read_file"
+                              ? { path: agentArg.trim() }
+                              : agentTool === "repo.list_files"
+                                ? { dir: agentArg.trim() || "src" }
+                                : agentTool === "repo.search_code"
+                                  ? { query: agentArg.trim() }
+                                  : agentTool === "checks.run_allowlisted"
+                                    ? { check: agentArg.trim() || "typecheck" }
+                                    : agentTool === "patch.propose"
+                                      ? {
+                                          path: targetPath,
+                                          summary: summaryText,
+                                          unifiedDiff: `--- a/${targetPath}\n+++ b/${targetPath}\n@@ -1 +1 @@\n# Proposal: ${summaryText}`,
+                                        }
+                                      : {}
+                          const r = await fetch("/api/admin/engineering-agent", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "tool", tool: agentTool, args }),
+                          })
+                          const d = await r.json()
+                          setAgentOutput(JSON.stringify(d, null, 2))
+                          if (!r.ok) toast.error(d.error || "Tool failed")
+                          else {
+                            toast.success(`Executed ${agentTool}`)
+                            refresh()
+                          }
+                        } catch (e: any) {
+                          toast.error(e.message)
+                        } finally {
+                          setAgentRunning(false)
+                        }
+                      }}
+                    >
+                      {agentRunning ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Terminal className="w-3.5 h-3.5 mr-1" />}
+                      Run Tool
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Tool Output &amp; Audit Trail ({agentState.recentAudit.length})</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <pre className="rounded-md bg-slate-950 text-emerald-300 p-3 text-[11px] max-h-56 overflow-auto whitespace-pre-wrap">
+                    {agentOutput || "Run any Coding Agent tool or send '/agent status' in Jara chat to see output here."}
+                  </pre>
+                  <div className="space-y-1.5 max-h-40 overflow-auto">
+                    {agentState.recentAudit.slice(0, 10).map((a: any) => (
+                      <div key={a.id} className="text-[11px] border rounded px-2 py-1 flex items-center justify-between gap-2">
+                        <span className="font-mono truncate">{a.action}</span>
+                        <span className="text-muted-foreground shrink-0">{new Date(a.createdAt).toLocaleTimeString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="versions" className="p-4 space-y-3">

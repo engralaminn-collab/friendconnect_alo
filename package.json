@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "env:check": "node scripts/check-env.mjs",
     "test": "npm run typecheck && npm run lint && npm run test:unit && npm run test:security && npm run build && npm run test:integration && npm run test:e2e",
-    "test:unit": "tsx --test tests/ai/*.test.ts tests/jara/*.test.ts",
+    "test:unit": "tsx --test tests/ai/*.test.ts tests/jara/*.test.ts tests/unit/*.test.ts",
     "test:ai:evaluation-schema": "tsx --test tests/ai/evaluation-scenarios.test.ts",
     "ai:evaluate": "tsx scripts/ai-evaluate.ts",
     "test:integration": "tsx --test tests/integration/*.test.cjs tests/integration/*.test.ts",

@@ -11,6 +11,7 @@ import { JARA_ID, parseInstructionToPatch, hashConfig, proposalExpiresAt, JARA_D
 import { getRendererCapability } from '@/lib/jara-renderer'
 import { assertJaraEnabled, applyJaraConfigPatch, isSuperAdmin as isSuperAdminRole, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { handleRouteError } from '@/lib/api-errors'
+import { isAgentSmsCommand, runSuperAdminAgentCommand } from '@/lib/engineering-agent/sms-bridge'
 
 // POST /api/jara/chat — chat with Jara (text)
 // Handles both normal conversation and Super Admin configuration instructions
@@ -65,6 +66,32 @@ export async function POST(req: NextRequest) {
       },
     })
   } catch {}
+
+  // Super Admin Coding Agent SMS/Chat command bridge (`/agent ...` or `AGENT ...`)
+  if (isAgentSmsCommand(lastUserMsg)) {
+    const outcome = await runSuperAdminAgentCommand(me, lastUserMsg, 'chat', me.id)
+    if (!outcome.authorized) {
+      await writeJaraAudit({
+        action: 'attempt_blocked',
+        actorId: me.id,
+        actorRole: me.role,
+        detail: `Blocked non-superadmin coding agent command in Jara chat: ${String(lastUserMsg).slice(0, 200)}`,
+        authorizationResult: 'denied',
+        ...requestMeta(req),
+      })
+    }
+    try {
+      await typedDb.message.create({
+        data: { senderId: JARA_ID, receiverId: me.id, content: outcome.reply.slice(0, 5000), type: 'text', status: 'SENT' },
+      })
+    } catch {}
+    return json({
+      response: outcome.reply,
+      kind: outcome.authorized ? 'engineering_agent' : 'denied',
+      agentTool: outcome.tool || null,
+      agentOk: outcome.ok,
+    })
+  }
 
   const looksLikeMeetingCreate =
     /(create|make|setup|set up|build|schedule|draft).*(custom meeting|meeting|video call|meeting profile|meeting studio)|কাস্টম মিটিং|মিটিং তৈরি|মিটিং প্রোফাইল|নতুন মিটিং/i.test(lastUserMsg)

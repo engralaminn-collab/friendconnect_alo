@@ -38,6 +38,7 @@ export default function Home() {
   const [jaraConfig, setJaraConfig] = useState<any>(null)
   const [jaraPending, setJaraPending] = useState<any>(null)
   const [jaraView, setJaraView] = useState(false)
+  const [jaraInitialCallMode, setJaraInitialCallMode] = useState<"audio" | "video" | null>(null)
   const [showJaraConfig, setShowJaraConfig] = useState(false)
   const heartbeatRef = useRef<any>(null)
   const selectedRef = useRef<string | null>(null)
@@ -63,6 +64,14 @@ export default function Home() {
   }
 
   function handleStartCall(peerUserId: string, peerName: string, peerAvatarUrl: string | null | undefined, callType: "audio" | "video") {
+    // Jara is an interactive AI user: route audio/video calls straight into Jara's live Audio / Full-Body Office Video Call!
+    if (peerUserId === "jara-ai-system-001") {
+      setSelectedId(null)
+      setJaraView(true)
+      setJaraInitialCallMode(callType)
+      fetchJara()
+      return
+    }
     if (!socket?.connected) { toast.error("Realtime not connected"); return }
     if (activeCall) { toast.error("Already in a call"); return }
     socket.emit("call:invite", { targetUserId: peerUserId, type: callType }, (result: any) => {
@@ -121,6 +130,15 @@ export default function Home() {
       setStarredIds(new Set((starredBody.starred || []).map((s: any) => s.id)))
       setBootstrapped(true)
       fetchJara()
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search)
+        if (params.get("view") === "jara") {
+          setJaraView(true)
+          setSelectedId(null)
+        } else if (params.get("action") === "new-chat") {
+          setShowNewChat(true)
+        }
+      }
     } catch {
       setBootstrapped(false)
     }
@@ -359,6 +377,8 @@ export default function Home() {
           <JaraChat
             config={jaraConfig}
             currentUser={currentUser}
+            initialCallMode={jaraInitialCallMode}
+            onClearInitialCallMode={() => setJaraInitialCallMode(null)}
             pendingProposal={jaraPending}
             onProposalApprove={async (p) => {
               try {

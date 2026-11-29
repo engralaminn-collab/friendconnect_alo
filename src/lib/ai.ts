@@ -360,6 +360,168 @@ export async function aiChat(
   return result.content
 }
 
+// ---------- Multimodal Vision (consented live camera frame analysis) ----------
+
+const MAX_VISION_BYTES = 2 * 1024 * 1024 // 2 MB
+const VISION_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/
+
+export function validateVisionImageDataUrl(input: unknown): {
+  ok: true
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
+  base64: string
+  dataUrl: string
+  bytes: number
+} | { ok: false; error: string } {
+  if (typeof input !== 'string' || !input.trim()) {
+    return { ok: false, error: 'Missing image data URL' }
+  }
+  const trimmed = input.trim()
+  const match = trimmed.match(VISION_DATA_URL_RE)
+  if (!match) {
+    return { ok: false, error: 'Only inline JPEG, PNG, or WEBP data URLs are allowed' }
+  }
+  const mimeType = match[1] as 'image/jpeg' | 'image/png' | 'image/webp'
+  const base64 = match[2].replace(/\s+/g, '')
+  const bytes = Math.floor((base64.length * 3) / 4)
+  if (bytes <= 0 || bytes > MAX_VISION_BYTES) {
+    return { ok: false, error: `Image exceeds max size of ${MAX_VISION_BYTES} bytes` }
+  }
+  return { ok: true, mimeType, base64, dataUrl: `data:${mimeType};base64,${base64}`, bytes }
+}
+
+export function getVisionCapability(): { configured: boolean; provider: string | null; model: string | null } {
+  if (process.env.OLLAMA_URL && process.env.OLLAMA_VISION_MODEL) {
+    return { configured: true, provider: 'ollama', model: process.env.OLLAMA_VISION_MODEL }
+  }
+  if (process.env.LITELLM_URL) {
+    return {
+      configured: true,
+      provider: 'litellm',
+      model: process.env.LITELLM_VISION_MODEL || process.env.LITELLM_MODEL || 'gpt-4o-mini',
+    }
+  }
+  if (process.env.OPENAI_API_KEY || process.env.AI_API_KEY) {
+    return {
+      configured: true,
+      provider: 'openai-compatible',
+      model: process.env.AI_VISION_MODEL || process.env.AI_MODEL || 'gpt-4o-mini',
+    }
+  }
+  if (process.env.OPENROUTER_API_KEY) {
+    return {
+      configured: true,
+      provider: 'openrouter',
+      model: process.env.OPENROUTER_VISION_MODEL || 'meta-llama/llama-3.2-11b-vision-instruct:free',
+    }
+  }
+  return { configured: false, provider: null, model: null }
+}
+
+export async function aiVisionChat(
+  messages: ChatMessage[],
+  imageDataUrl: string,
+  systemPrompt?: string,
+): Promise<{ content: string; provider: string; model: string; usedVision: boolean }> {
+  const validated = validateVisionImageDataUrl(imageDataUrl)
+  if (!validated.ok) {
+    throw new AIProviderError(validated.error)
+  }
+
+  if (guardrailsEnabled()) {
+    const transcript = [
+      ...(systemPrompt ? [systemPrompt] : []),
+      ...messages.map((m) => m.content),
+    ].join('\n')
+    const verdict = inspectAIInput(transcript)
+    if (!verdict.allowed) {
+      const blocked = verdict.findings.filter((f) => f.blocking).map((f) => f.detail)
+      throw new AIInputRejectedError(
+        'Your message appears to contain a credential or secret. It was not sent to any AI provider.',
+        blocked,
+      )
+    }
+  }
+
+  const cap = getVisionCapability()
+  if (!cap.configured || !cap.provider || !cap.model) {
+    throw new AIProviderError('No vision-capable model is configured.')
+  }
+
+  const allowExternalPrivate = process.env.AI_ALLOW_EXTERNAL_PRIVATE_CONTENT === 'true'
+  if (cap.provider !== 'ollama' && cap.provider !== 'litellm' && !allowExternalPrivate) {
+    throw new AIProviderError(
+      'External camera frame analysis requires AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true or a local OLLAMA_VISION_MODEL.',
+    )
+  }
+
+  const lastIdx = messages.length - 1
+
+  if (cap.provider === 'ollama') {
+    const url = (process.env.OLLAMA_URL || 'http://localhost:11434').replace(/\/+$/, '')
+    const fullMessages = [
+      ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+      ...messages.map((m, i) =>
+        i === lastIdx && m.role === 'user'
+          ? { role: m.role, content: m.content, images: [validated.base64] }
+          : { role: m.role, content: m.content },
+      ),
+    ]
+    const res = await fetch(`${url}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: providerSignal(),
+      body: JSON.stringify({ model: cap.model, messages: fullMessages, stream: false }),
+    })
+    if (!res.ok) throw new AIProviderError(`Ollama vision HTTP ${res.status}`)
+    const data = await res.json()
+    const content = String(data.message?.content || '').trim()
+    if (!content) throw new AIProviderError('Empty vision completion')
+    return { content, provider: 'ollama', model: cap.model, usedVision: true }
+  }
+
+  // OpenAI-compatible / LiteLLM / OpenRouter multimodal chat completions
+  let endpoint = ''
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (cap.provider === 'litellm') {
+    endpoint = `${(process.env.LITELLM_URL || '').replace(/\/+$/, '')}/v1/chat/completions`
+    if (process.env.LITELLM_API_KEY) headers.Authorization = `Bearer ${process.env.LITELLM_API_KEY}`
+  } else if (cap.provider === 'openrouter') {
+    endpoint = 'https://openrouter.ai/api/v1/chat/completions'
+    headers.Authorization = `Bearer ${process.env.OPENROUTER_API_KEY}`
+  } else {
+    const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
+    endpoint = `${base}/chat/completions`
+    headers.Authorization = `Bearer ${process.env.OPENAI_API_KEY || process.env.AI_API_KEY}`
+  }
+
+  const fullMessages = [
+    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+    ...messages.map((m, i) =>
+      i === lastIdx && m.role === 'user'
+        ? {
+            role: 'user',
+            content: [
+              { type: 'text', text: m.content },
+              { type: 'image_url', image_url: { url: validated.dataUrl } },
+            ],
+          }
+        : { role: m.role, content: m.content },
+    ),
+  ]
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    signal: providerSignal(),
+    body: JSON.stringify({ model: cap.model, messages: fullMessages, max_tokens: 500 }),
+  })
+  if (!res.ok) throw new AIProviderError(`${cap.provider} vision HTTP ${res.status}`)
+  const data = await res.json()
+  const content = String(data.choices?.[0]?.message?.content || '').trim()
+  if (!content) throw new AIProviderError('Empty vision completion')
+  return { content, provider: cap.provider, model: cap.model, usedVision: true }
+}
+
 // ---------- High-level AI functions ----------
 
 export async function aiSummarize(messages: { sender: string; content: string }[]): Promise<string> {
