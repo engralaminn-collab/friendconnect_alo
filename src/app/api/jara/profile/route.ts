@@ -1,13 +1,12 @@
-import { NextRequest } from 'next/server'
-import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
+import { json } from '@/lib/serialize'
+import { typedDb } from '@/lib/db-typed'
 import { JARA_ID } from '@/lib/jara'
 import { handleRouteError } from '@/lib/api-errors'
 
 // GET /api/jara/profile — Jara's public profile (anyone can view)
 export async function GET() {
   try {
-    let user = await (db as any).user.findUnique({
+    const user = await typedDb.user.findUnique({
       where: { id: JARA_ID },
       include: { profile: true },
     }).catch(() => null)

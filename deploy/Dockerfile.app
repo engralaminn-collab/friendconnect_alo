@@ -76,6 +76,7 @@ COPY --from=builder /app/src/lib/schema-metadata.cjs ./src/lib/schema-metadata.c
 COPY --from=builder /app/src/lib/sqlite-ddl.cjs ./src/lib/sqlite-ddl.cjs
 COPY --from=builder /app/src/lib/db-migrations.cjs ./src/lib/db-migrations.cjs
 COPY --from=builder /app/src/lib/socket-security.cjs ./src/lib/socket-security.cjs
+COPY --from=builder /app/src/lib/ws-token.cjs ./src/lib/ws-token.cjs
 COPY --from=builder /app/src/lib/file-access.cjs ./src/lib/file-access.cjs
 COPY --from=builder /app/src/lib/upload-security.cjs ./src/lib/upload-security.cjs
 COPY --from=builder /app/src/lib/session-registry.cjs ./src/lib/session-registry.cjs

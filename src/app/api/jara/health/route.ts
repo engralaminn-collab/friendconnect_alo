@@ -1,6 +1,6 @@
 import { json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { isAIConfigured, getAIProvider, getAvailableModels } from '@/lib/ai'
 import { JARA_ID } from '@/lib/jara'
 import { getVoiceCapability } from '@/lib/jara-voice'
@@ -11,13 +11,13 @@ import { guardrailsEnabled } from '@/lib/jara-guardrails'
 
 export async function GET() {
   try {
-    let live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
-    if (!live) live = { version: 1, face: 'friendly', background: 'gradient-emerald', theme: 'light', voiceLanguage: 'bn', llmProvider: 'ollama', llmModel: 'llama3.2', isLive: true }
+    const liveRow = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
+    const live = liveRow || { version: 1, face: 'friendly', background: 'gradient-emerald', theme: 'light', voiceLanguage: 'bn', personality: 'friendly', llmProvider: 'ollama', llmModel: 'llama3.2', isLive: true }
 
     const [jaraUser, proposalCount, smsConfig] = await Promise.all([
-      (db as any).user.findUnique({ where: { id: JARA_ID } }).catch(() => null),
-      (db as any).jaraProposal.count({ where: { status: 'pending' } }).catch(() => 0),
-      (db as any).jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null),
+      typedDb.user.findUnique({ where: { id: JARA_ID } }).catch(() => null),
+      typedDb.jaraProposal.count({ where: { status: 'pending' } }).catch(() => 0),
+      typedDb.jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null),
     ])
 
     const voice = getVoiceCapability()

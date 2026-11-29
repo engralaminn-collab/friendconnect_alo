@@ -1,8 +1,7 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
+import { useState } from "react"
 import { Avatar } from "./Avatar"
-import { Button } from "@/components/ui/button"
 import { formatTime } from "@/lib/api"
 import {
   Smile, Star, MoreVertical, Pencil, Trash2, Reply, CornerUpRight,

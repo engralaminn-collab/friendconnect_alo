@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/session"
 import { db } from "@/lib/db"
+import { revokeProfilePublicGrants } from "@/lib/file-access"
 import { z } from "zod"
 
 function isSafeAvatarUrl(val: string | null | undefined): boolean {
@@ -57,6 +58,7 @@ export async function PATCH(req: Request) {
     }
   }
 
+  const prevAvatar = u.avatarUrl || null
   const updated = await db.user.update({
     where: { id: u.id },
     data: nextData,
@@ -71,6 +73,9 @@ export async function PATCH(req: Request) {
         create: { userId: u.id, photoUrl: nextData.avatarUrl || null },
       })
       .catch(() => {})
+    if (prevAvatar && prevAvatar !== nextData.avatarUrl) {
+      await revokeProfilePublicGrants(u.id, db, [prevAvatar])
+    }
   }
 
   return NextResponse.json({ user: updated })

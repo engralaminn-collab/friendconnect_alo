@@ -38,10 +38,32 @@ function parseTurnUrl(raw: string): string {
   return raw
 }
 
+/**
+ * Fetch runtime ICE/TURN server configuration (including time-limited HMAC
+ * credentials when TURN_SECRET is configured on the server), falling back to
+ * static STUN defaults if the endpoint is unreachable.
+ */
+export async function fetchIceServers(): Promise<RTCIceServer[]> {
+  try {
+    const res = await fetch("/api/webrtc/config", { cache: "no-store" })
+    if (res.ok) {
+      const data = await res.json().catch(() => null)
+      if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+        return data.iceServers
+      }
+    }
+  } catch {
+    // Fall back to default STUN list
+  }
+  return DEFAULT_ICE_SERVERS
+}
+
 export class WebRTCManager {
   private pc: RTCPeerConnection | null = null
   private localStream: MediaStream | null = null
   private remoteStream: MediaStream | null = null
+  private pendingIce: RTCIceCandidateInit[] = []
+  private remoteDescSet = false
   private socket: any
   private targetUserId: string
   private callType: CallType
@@ -75,7 +97,8 @@ export class WebRTCManager {
     }
     this.localStream = await navigator.mediaDevices.getUserMedia(constraints)
 
-    const config: IceServers = { iceServers: DEFAULT_ICE_SERVERS }
+    const iceServers = await fetchIceServers()
+    const config: IceServers = { iceServers }
     this.pc = new RTCPeerConnection(config)
 
     for (const track of this.localStream.getTracks()) {
@@ -118,6 +141,8 @@ export class WebRTCManager {
   async acceptOffer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit> {
     if (!this.pc) throw new Error("PC not initialized")
     await this.pc.setRemoteDescription(offer)
+    this.remoteDescSet = true
+    await this.flushPendingIce()
     const answer = await this.pc.createAnswer()
     await this.pc.setLocalDescription(answer)
     return answer
@@ -126,13 +151,31 @@ export class WebRTCManager {
   async receiveAnswer(answer: RTCSessionDescriptionInit): Promise<void> {
     if (!this.pc) throw new Error("PC not initialized")
     await this.pc.setRemoteDescription(answer)
+    this.remoteDescSet = true
+    await this.flushPendingIce()
+  }
+
+  private async flushPendingIce(): Promise<void> {
+    if (!this.pc || !this.pendingIce.length) return
+    const queued = this.pendingIce.splice(0)
+    for (const c of queued) {
+      try {
+        await this.pc.addIceCandidate(c)
+      } catch {
+        // Ignore stale candidates
+      }
+    }
   }
 
   async addIceCandidate(candidate: RTCIceCandidateInit): Promise<void> {
     if (!this.pc) throw new Error("PC not initialized")
+    if (!this.remoteDescSet) {
+      this.pendingIce.push(candidate)
+      return
+    }
     try {
       await this.pc.addIceCandidate(candidate)
-    } catch (e) {
+    } catch {
       // Silently ignore late candidates after close
     }
   }

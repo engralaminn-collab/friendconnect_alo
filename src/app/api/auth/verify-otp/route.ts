@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
       throw new RouteError('VALIDATION_FAILED', INVALID)
     }
 
-    const matches = await verifyHash(code, user.otpCode)
+    const matches = await verifyHash(code, user.otpCode, 'password_reset')
     if (!matches) {
       const nextAttempts = attempts + 1
       await db.user.update({
@@ -84,12 +84,8 @@ export async function POST(req: NextRequest) {
             ? { otpCode: null, otpExpiry: null, otpAttempts: 0 }
             : { otpAttempts: nextAttempts },
       })
-      throw new RouteError(
-        'VALIDATION_FAILED',
-        nextAttempts >= MAX_ATTEMPTS
-          ? 'Too many incorrect attempts. Request a new code.'
-          : INVALID,
-      )
+      // Always return the same error message to prevent account enumeration.
+      throw new RouteError('VALIDATION_FAILED', INVALID)
     }
 
     // Success: burn the code and issue a fresh single-use credential.

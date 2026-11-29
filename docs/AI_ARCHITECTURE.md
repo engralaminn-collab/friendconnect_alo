@@ -152,8 +152,8 @@ Checked against branch `arena/2b2a87d0-friendconnect-alo` at `b6248b6`. `main` i
 | `src/lib/ai.ts` (`aiChat`, `getAIProvider`) | `jara-responder.ts`, `/api/ai/*`, `/api/jara/chat`, `/api/jara/voice`, `/api/jara/group`, `/api/jara/health` | **Live.** The only inference path in production code. |
 | `src/lib/jara-responder.ts` | `/api/jara/respond`, `/api/messages`, `/api/conversations/[id]/messages` | **Live.** Calls `aiChat()`. |
 | `src/lib/ai-input.ts` | message, conversation, group, AI and Jara routes | **Live.** Input guard. |
-| `src/lib/ai-gateway.ts` | **tests only** (`tests/security/ai-gateway.test.cjs`) | **Not wired.** Not a production gateway. |
-| `src/lib/ai-identity.ts` | **tests only** (`tests/security/ai-identity.test.cjs`) | **Not wired.** No AI account model or route uses it. |
+| `src/lib/ai-gateway.ts` | `src/lib/ai.ts` (`aiChat`, `aiChatWithMetadata`), `tests/security/ai-gateway.test.cjs`, `tests/security/pr27-audit-closures.test.ts` | **Live (wired in PR #27 audit closure).** Enforces local-first routing, destination-validated private-data locality, and opt-in fallback chains. |
+| `src/lib/ai-identity.ts` | `src/lib/jara-responder.ts` (`authorize`, `publicAIIdentity`, `MODE_DEFAULT_SCOPES`), `tests/security/ai-identity.test.cjs`, `tests/security/pr27-audit-closures.test.ts` | **Live (wired in PR #27 audit closure).** Enforces Jara scope authorization, block boundaries, and explicit AI identity disclosure metadata (`isAI: true`). |
 
 Facts about the live path:
 

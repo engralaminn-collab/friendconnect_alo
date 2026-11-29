@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
       throw invalid('Too many incorrect attempts. Request a new code.')
     }
 
-    if (!(await verifyHash(code, user.otpCode))) {
+    if (!(await verifyHash(code, user.otpCode, 'email_verify'))) {
       const next = attempts + 1
       await db.user.update({
         where: { id: me.id },

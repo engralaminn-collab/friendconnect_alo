@@ -1,11 +1,11 @@
 import { NextRequest } from 'next/server'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 
 export async function GET() {
   try { await requireSuperAdmin() } catch (e: any) { return errorJson(e.message === 'UNAUTHORIZED' ? 'Unauthorized' : 'Forbidden — Super Admin only', e.status || 403) }
-  const sources = await (db as any).jaraKnowledgeSource.findMany({ orderBy: { updatedAt: 'desc' }, take: 200 }).catch(() => [])
+  const sources = await typedDb.jaraKnowledgeSource.findMany({ orderBy: { updatedAt: 'desc' }, take: 200 }).catch(() => [])
   return json({ sources })
 }
 
@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }
   const title = String(body.title || '').trim().slice(0, 200)
   if (!title) return errorJson('title required', 400)
-  const source = await (db as any).jaraKnowledgeSource.create({ data: {
+  const source = await typedDb.jaraKnowledgeSource.create({ data: {
     title,
     sourceType: String(body.sourceType || 'text').slice(0, 40),
     content: body.content ? String(body.content).slice(0, 20000) : null,

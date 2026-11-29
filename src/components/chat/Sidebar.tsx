@@ -6,10 +6,11 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
-  Search, Users, MessageSquare, UserPlus, Settings, Bell, Moon, Sun, LogOut, Pin,
+  Search, Users, MessageSquare, UserPlus, Settings, Bell, Moon, Sun, LogOut, Pin, Download,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { signOut } from "next-auth/react"
+import { disconnectSocket } from "@/lib/socket"
 import { timeAgo } from "@/lib/api"
 import type { ConversationData } from "./ChatView"
 import { toast } from "sonner"
@@ -24,6 +25,7 @@ interface SidebarProps {
   onConversationChanged: () => void
   unreadNotifications: number
   onOpenNotifications: () => void
+  onlineIds?: Set<string>
 }
 
 type FriendData = {
@@ -52,6 +54,7 @@ export function Sidebar({
   onConversationChanged,
   unreadNotifications,
   onOpenNotifications,
+  onlineIds,
 }: SidebarProps) {
   const [tab, setTab] = useState<"chats" | "friends" | "requests">("chats")
   const [query, setQuery] = useState("")
@@ -165,6 +168,15 @@ export function Sidebar({
             <div className="text-xs text-muted-foreground truncate">@{currentUser.username}</div>
           </div>
         </button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="rounded-full"
+          onClick={() => window.dispatchEvent(new CustomEvent("fc:open-install-prompt"))}
+          title="Install FriendConnect on your device (no Play Store required)"
+        >
+          <Download className="w-4 h-4 text-emerald-600" />
+        </Button>
         <Button variant="ghost" size="icon" className="rounded-full relative" onClick={onOpenNotifications}>
           <Bell className="w-5 h-5" />
           {unreadNotifications > 0 && (
@@ -243,7 +255,7 @@ export function Sidebar({
                     name={c.title}
                     src={c.avatarUrl}
                     size={44}
-                    online={c.type === "direct" ? (c.otherUser ? undefined : undefined) : undefined}
+                    online={c.type === "direct" && c.otherUser ? Boolean(onlineIds?.has(c.otherUser.id)) : undefined}
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1">
@@ -309,7 +321,7 @@ export function Sidebar({
             ) : (
               friends.map((f) => (
                 <div key={f.id} className="flex items-center gap-2 px-3 py-2 hover:bg-muted">
-                  <Avatar name={f.name} src={f.avatarUrl} size={36} online />
+                  <Avatar name={f.name} src={f.avatarUrl} size={36} online={Boolean(onlineIds?.has(f.id))} />
                   <div className="flex-1 min-w-0">
                     <div className="font-medium text-sm truncate">{f.name}</div>
                     <div className="text-xs text-muted-foreground truncate">
@@ -385,8 +397,9 @@ export function Sidebar({
           variant="ghost"
           size="icon"
           onClick={async () => {
-            // Revoke the DB-backed registry session before clearing NextAuth's
-            // browser cookie so open realtime sockets become unauthorized too.
+            // Disconnect realtime socket and revoke the DB-backed session before
+            // clearing NextAuth's cookie so no socket stays live across sign-out.
+            disconnectSocket()
             await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
             await signOut({ callbackUrl: "/" })
           }}

@@ -2,7 +2,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { json } from '@/lib/serialize'
 import { sendEmail, isEmailConfigured } from '@/lib/email'
-import { handleRouteError, invalid, RouteError, conflict } from '@/lib/api-errors'
+import { handleRouteError, RouteError, conflict } from '@/lib/api-errors'
 import { generateOtp, hashCode, OTP_TTL_MS, RESEND_COOLDOWN_SECONDS } from '@/lib/one-time-code'
 
 /**
@@ -35,7 +35,7 @@ export async function POST() {
     await db.user.update({
       where: { id: me.id },
       data: {
-        otpCode: await hashCode(code),
+        otpCode: await hashCode(code, 'email_verify'),
         otpExpiry: new Date(now.getTime() + OTP_TTL_MS),
         otpAttempts: 0,
         otpSentAt: now,

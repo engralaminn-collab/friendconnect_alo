@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { featureGateFailure } from '@/lib/jara-route-guards'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { JARA_ID } from '@/lib/jara'
 import { aiChat, isAIConfigured } from '@/lib/ai'
 import { assertJaraEnabled } from '@/lib/jara-admin'
@@ -29,14 +29,14 @@ export async function POST(req: NextRequest) {
   if (!messageId) return errorJson('messageId required', 400)
 
   // Verify user is a member before looking up the group message.
-  const membership = await (db as any).groupMember.findUnique({
+  const membership = await typedDb.groupMember.findUnique({
     where: { groupId_userId: { groupId, userId: me.id } },
   }).catch(() => null)
   if (!membership) return errorJson('Not a member of this group', 403)
 
   // Use the persisted message, not caller-supplied text, as the triggering turn.
   // This prevents a client from bypassing delete-for-me by resubmitting hidden content.
-  const trigger = await (db as any).message.findUnique({ where: { id: messageId } }).catch(() => null)
+  const trigger = await typedDb.message.findUnique({ where: { id: messageId } }).catch(() => null)
   if (!trigger || trigger.groupId !== groupId || isMessageDeletedForUser(trigger, me.id)) {
     return errorJson('Message not found', 404)
   }
@@ -46,13 +46,13 @@ export async function POST(req: NextRequest) {
   const mentionJara = /(?:^|\W)@?jara\b/i.test(message) || message.includes('জারা')
 
   // Check Jara consent for this group
-  const consent = await (db as any).jaraGroupConsent.findUnique({ where: { groupId } }).catch(() => null)
+  const consent = await typedDb.jaraGroupConsent.findUnique({ where: { groupId } }).catch(() => null)
   if (!consent || !consent.enabled) {
     return errorJson('Jara is not enabled in this group. Ask an admin to invite Jara.', 403)
   }
 
   // Check if Jara is member of group
-  const jaraMember = await (db as any).groupMember.findUnique({
+  const jaraMember = await typedDb.groupMember.findUnique({
     where: { groupId_userId: { groupId, userId: JARA_ID } },
   }).catch(() => null)
   if (!jaraMember) return errorJson('Jara is not a member of this group', 403)
@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
   // Fetch recent group messages for context
   const now = new Date()
-  const recentMessages = await (db as any).message.findMany({
+  const recentMessages = await typedDb.message.findMany({
     where: {
       AND: [
         { groupId },
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
     orderBy: { createdAt: 'desc' },
     take: 20,
   }).catch(() => [])
-  const group = await (db as any).group.findUnique({ where: { id: groupId } }).catch(() => null)
+  const group = await typedDb.group.findUnique({ where: { id: groupId } }).catch(() => null)
   const providerContext = buildJaraGroupConversationContext(
     recentMessages.reverse(),
     me.id,
@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Persist Jara group message
-  const msg = await (db as any).message.create({
+  const msg = await typedDb.message.create({
     data: {
       senderId: JARA_ID,
       groupId,

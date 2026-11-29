@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { createHash } from 'crypto'
 
 // POST /api/jara/proposals/[id]/approve — approve & apply a proposal
@@ -29,11 +29,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const ua = req.headers.get('user-agent') || ''
 
   // Fetch proposal
-  const proposal: any = await (db as any).jaraProposal.findUnique({ where: { id } }).catch(() => null)
+  const proposal: any = await typedDb.jaraProposal.findUnique({ where: { id } }).catch(() => null)
   if (!proposal) {
     // Log blocked attempt
     try {
-      await (db as any).jaraAuditLog.create({
+      await typedDb.jaraAuditLog.create({
         data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Approve failed: proposal not found ${id}`, ip, userAgent: ua },
       })
     } catch {}
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // 1. Only Super Admin can approve
   if (me.role !== 'admin' && me.role !== 'superadmin') {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: non-admin ${me.id} attempted to approve v${proposal.version}`, ip, userAgent: ua },
     })
     return errorJson('Forbidden — Super Admin only', 403)
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // 2. Jara cannot self-approve (defense in depth — role is jara)
   if (me.id === 'jara-ai-system-001' || (me as any).role === 'jara') {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: 'Blocked: Jara cannot self-approve', ip, userAgent: ua },
     })
     return errorJson('Jara cannot approve its own proposal', 403)
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // 3. Check proposal is still pending (replay protection)
   if (proposal.status !== 'pending') {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: proposal already ${proposal.status}`, ip, userAgent: ua },
     })
     return errorJson(`Proposal is already ${proposal.status} — replay rejected`, 409)
@@ -70,8 +70,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const expiresAt = new Date(proposal.expiresAt).getTime()
   if (Date.now() > expiresAt) {
     // Mark expired
-    try { await (db as any).jaraProposal.update({ where: { id }, data: { status: 'expired' } }) } catch {}
-    await (db as any).jaraAuditLog.create({
+    try { await typedDb.jaraProposal.update({ where: { id }, data: { status: 'expired' } }) } catch {}
+    await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'expire', actorId: me.id, actorRole: me.role, detail: `Proposal expired at ${proposal.expiresAt}`, ip, userAgent: ua },
     })
     return errorJson('Proposal has expired', 410)
@@ -79,13 +79,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // 5. If client provided hash/version, verify exact match (prevents approving modified proposal)
   if (clientHash && clientHash !== proposal.configHash) {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: hash mismatch client=${clientHash.slice(0, 12)} server=${proposal.configHash.slice(0, 12)}`, ip, userAgent: ua },
     })
     return errorJson('Proposal has been modified — hash mismatch. Fresh approval required.', 409)
   }
   if (clientVersion != null && clientVersion !== proposal.version) {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: version mismatch client=${clientVersion} server=${proposal.version}`, ip, userAgent: ua },
     })
     return errorJson('Version mismatch — fresh approval required', 409)
@@ -103,13 +103,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const rawHash = createHash('sha256').update(proposal.configJson).digest('hex')
       if (rawHash !== proposal.configHash && recomputed !== proposal.configHash) {
         // If neither matches, proposal was tampered — reject
-        await (db as any).jaraAuditLog.create({
+        await typedDb.jaraAuditLog.create({
           data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: integrity check failed`, ip, userAgent: ua },
         })
         return errorJson('Proposal integrity check failed — config was modified', 409)
       }
     }
-  } catch (e: any) {
+  } catch {
     return errorJson('Proposal config JSON invalid', 500)
   }
 
@@ -121,19 +121,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // Atomically: deactivate old live, create new live config
   // Use version from proposal
-  const previousLive = await (db as any).jaraConfig.findFirst({ where: { isLive: true } }).catch(() => null)
+  const previousLive = await typedDb.jaraConfig.findFirst({ where: { isLive: true } }).catch(() => null)
   const previousVersion = previousLive?.version ?? null
 
   try {
     // Check version conflict: if live version is not previousVersion, someone applied in between
     if (previousLive && proposal.previousVersion != null && previousLive.version !== proposal.previousVersion) {
-      await (db as any).jaraAuditLog.create({
+      await typedDb.jaraAuditLog.create({
         data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: live v${previousLive.version} != proposal previousVersion v${proposal.previousVersion} (concurrent modification)`, ip, userAgent: ua },
       })
       return errorJson(`Live version has changed (now v${previousLive.version}, proposal expected v${proposal.previousVersion}). Create a new proposal.`, 409)
     }
 
-    await (db as any).jaraConfig.updateMany({ where: { isLive: true }, data: { isLive: false } })
+    await typedDb.jaraConfig.updateMany({ where: { isLive: true }, data: { isLive: false } })
 
     // Create new live config from proposed (strip id fields that shouldn't persist as-is)
     const newConfigData: any = {
@@ -176,16 +176,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // Upsert by version (if version already exists, update it)
-    const existingVersion = await (db as any).jaraConfig.findUnique({ where: { version: proposal.version } }).catch(() => null)
+    const existingVersion = await typedDb.jaraConfig.findUnique({ where: { version: proposal.version } }).catch(() => null)
     let newLive
     if (existingVersion) {
-      newLive = await (db as any).jaraConfig.update({ where: { version: proposal.version }, data: { ...newConfigData, isLive: true } })
+      newLive = await typedDb.jaraConfig.update({ where: { version: proposal.version }, data: { ...newConfigData, isLive: true } })
     } else {
-      newLive = await (db as any).jaraConfig.create({ data: newConfigData })
+      newLive = await typedDb.jaraConfig.create({ data: newConfigData })
     }
 
     // Mark proposal approved+applied
-    await (db as any).jaraProposal.update({
+    await typedDb.jaraProposal.update({
       where: { id },
       data: {
         status: 'applied',
@@ -195,7 +195,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       },
     })
 
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: {
         proposalId: id,
         version: proposal.version,
@@ -213,9 +213,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } catch (e: any) {
     // Preserve previous config on failure — we already didn't delete, just try to reactivate old if needed
     if (previousLive) {
-      try { await (db as any).jaraConfig.update({ where: { id: previousLive.id }, data: { isLive: true } }) } catch {}
+      try { await typedDb.jaraConfig.update({ where: { id: previousLive.id }, data: { isLive: true } }) } catch {}
     }
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: {
         proposalId: id,
         version: proposal.version,

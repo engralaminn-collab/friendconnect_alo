@@ -1,7 +1,27 @@
 'use strict'
 
+const { verifyWsToken } = require('./ws-token.cjs')
+
 async function findActiveSession(prisma, token, now = Date.now()) {
-  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) return null
+  if (typeof token !== 'string' || !token) return null
+
+  // Short-lived, HMAC-signed, session-bound WS token (`fcws.<payload>.<sig>`).
+  // Verified cryptographically, then bound against the live DB Session row so
+  // session revocation / logout / password reset immediately invalidates it.
+  if (token.startsWith('fcws.')) {
+    const verified = verifyWsToken(token, now)
+    if (!verified) return null
+    const session = await prisma.session.findUnique({
+      where: { id: verified.sessionId },
+      include: { user: { include: { profile: true } } },
+    })
+    if (!session || !session.user || session.userId !== verified.userId) return null
+    if (!session.expiresAt || new Date(session.expiresAt).getTime() <= now) return null
+    return session
+  }
+
+  // Direct HttpOnly `fc_session` cookie token (64 hex chars)
+  if (!/^[a-f0-9]{64}$/i.test(token)) return null
   const session = await prisma.session.findUnique({
     where: { token },
     include: { user: { include: { profile: true } } },
@@ -250,6 +270,123 @@ function normalizeMessageContent(raw) {
   return { ok: true, content }
 }
 
+/** True when a message has been deleted for everyone or for `userId`. */
+function isMessageDeletedForUser(msg, userId) {
+  if (!msg) return true
+  const raw = msg.deletedFor
+  if (!raw) return false
+  const str = String(raw).trim()
+  if (!str) return false
+  if (str === 'everyone' || str === 'ALL') return true
+  if (!userId) return false
+  return str
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .includes(userId)
+}
+
+/**
+ * Validate that `replyToId` points to a readable message inside the exact same
+ * conversation, group, or direct-message thread (prevents cross-conversation
+ * replyToId IDOR).
+ *
+ * @param {object} prisma
+ * @param {{ replyToId?: unknown, userId: string, conversationId?: string|null, receiverId?: string|null, groupId?: string|null }} opts
+ * @returns {Promise<{ ok: true, replyToId: string | null } | { ok: false, status: number, error: string }>}
+ */
+async function validateReplyTarget(prisma, opts) {
+  const { replyToId, userId, conversationId = null, receiverId = null, groupId = null } = opts || {}
+  if (replyToId === undefined || replyToId === null || replyToId === '') {
+    return { ok: true, replyToId: null }
+  }
+  if (typeof replyToId !== 'string' || !replyToId.trim()) {
+    return { ok: false, status: 400, error: 'Invalid reply target' }
+  }
+  const targetId = replyToId.trim()
+  if (!userId) {
+    return { ok: false, status: 401, error: 'Unauthorized' }
+  }
+
+  const target = await prisma.message.findUnique({
+    where: { id: targetId },
+    select: {
+      id: true,
+      senderId: true,
+      receiverId: true,
+      groupId: true,
+      conversationId: true,
+      deletedFor: true,
+      status: true,
+      expiresAt: true,
+      scheduledFor: true,
+    },
+  })
+  if (!target) {
+    return { ok: false, status: 404, error: 'Referenced message not found' }
+  }
+
+  const now = Date.now()
+  if (isMessageDeletedForUser(target, userId)) {
+    return { ok: false, status: 403, error: 'Cannot reply to an unavailable message' }
+  }
+  if (target.status === 'CANCELLED') {
+    return { ok: false, status: 403, error: 'Cannot reply to a cancelled message' }
+  }
+  if (target.expiresAt && new Date(target.expiresAt).getTime() <= now) {
+    return { ok: false, status: 403, error: 'Cannot reply to an expired message' }
+  }
+  if (target.scheduledFor && new Date(target.scheduledFor).getTime() > now && target.senderId !== userId) {
+    return { ok: false, status: 403, error: 'Cannot reply to an undelivered message' }
+  }
+
+  if (conversationId) {
+    if (target.conversationId !== conversationId) {
+      return { ok: false, status: 403, error: 'Reply target does not belong to this conversation' }
+    }
+    const member = await prisma.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId, userId } },
+      select: { id: true },
+    })
+    if (!member) {
+      return { ok: false, status: 403, error: 'Not a member of this conversation' }
+    }
+    return { ok: true, replyToId: target.id }
+  }
+
+  if (groupId) {
+    if (target.groupId !== groupId) {
+      return { ok: false, status: 403, error: 'Reply target does not belong to this group' }
+    }
+    const member = await prisma.groupMember.findUnique({
+      where: { groupId_userId: { groupId, userId } },
+      select: { id: true },
+    })
+    if (!member) {
+      return { ok: false, status: 403, error: 'Not a member of this group' }
+    }
+    return { ok: true, replyToId: target.id }
+  }
+
+  if (receiverId) {
+    if (target.groupId) {
+      return { ok: false, status: 403, error: 'Reply target does not belong to this direct thread' }
+    }
+    const samePair =
+      (target.senderId === userId && target.receiverId === receiverId) ||
+      (target.senderId === receiverId && target.receiverId === userId)
+    if (!samePair) {
+      return { ok: false, status: 403, error: 'Reply target does not belong to this direct thread' }
+    }
+    if (!isJaraId(receiverId) && (await isBlockedBetween(prisma, userId, receiverId))) {
+      return { ok: false, status: 403, error: 'Cannot reply in a blocked thread' }
+    }
+    return { ok: true, replyToId: target.id }
+  }
+
+  return { ok: false, status: 400, error: 'Invalid reply target context' }
+}
+
 module.exports = {
   findActiveSession,
   createHandshakeMiddleware,
@@ -262,6 +399,8 @@ module.exports = {
   canSendInConversation,
   canReadConversation,
   normalizeMessageContent,
+  isMessageDeletedForUser,
+  validateReplyTarget,
   MAX_MESSAGE_LENGTH,
   isJaraId,
   JARA_IDS,

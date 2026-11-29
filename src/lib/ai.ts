@@ -32,6 +32,34 @@
 type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
 import { guardrailsEnabled, inspectAIInput } from './jara-guardrails'
+import {
+  availableProviders,
+  fallbackChain,
+  isPrivateEndpoint,
+  primaryProviderId,
+  routeRequest,
+  type DataClass,
+  type RouteDecision,
+} from './ai-gateway'
+
+export interface AIChatOptions {
+  dataClass?: DataClass
+  allowedProviderIds?: string[]
+  preferredModel?: string
+  /**
+   * Cross-provider fallback is disabled by default so private messages never
+   * silently fail over to another provider. Set `true` only when the caller
+   * explicitly passes a bounded `allowedProviderIds` policy.
+   */
+  allowFallback?: boolean
+}
+
+export interface AIChatResult {
+  content: string
+  provider: string
+  model: string
+  localFirst: boolean
+}
 
 export class AIProviderError extends Error {
   readonly code = 'AI_PROVIDER_UNAVAILABLE'
@@ -59,25 +87,11 @@ function providerSignal(): AbortSignal {
 // ---------- Provider detection ----------
 
 export function isAIConfigured(): boolean {
-  return !!(
-    process.env.OLLAMA_URL ||
-    process.env.LITELLM_URL ||
-    process.env.ZAI_API_KEY ||
-    process.env.OPENROUTER_API_KEY ||
-    process.env.HUGGINGFACE_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.AI_API_KEY
-  )
+  return availableProviders().length > 0
 }
 
 export function getAIProvider(): string {
-  if (process.env.OLLAMA_URL) return "ollama"
-  if (process.env.LITELLM_URL) return "litellm"
-  if (process.env.ZAI_API_KEY) return "zai"
-  if (process.env.OPENROUTER_API_KEY) return "openrouter"
-  if (process.env.HUGGINGFACE_API_KEY) return "huggingface"
-  if (process.env.OPENAI_API_KEY || process.env.AI_API_KEY) return "openai-compatible"
-  return "none"
+  return primaryProviderId()
 }
 
 export function getAvailableModels(): string[] {
@@ -248,11 +262,40 @@ async function openaiCompatibleChat(messages: ChatMessage[], systemPrompt?: stri
   return data.choices?.[0]?.message?.content || ""
 }
 
-// ---------- Main chat function: use exactly the configured provider ----------
+// ---------- Main chat function: routed through governed ai-gateway ----------
 
-export async function aiChat(messages: ChatMessage[], systemPrompt?: string): Promise<string> {
-  const provider = getAIProvider()
-  if (provider === 'none') throw new AIProviderError('No AI provider is configured.')
+async function dispatchToProvider(
+  providerId: string,
+  messages: ChatMessage[],
+  systemPrompt?: string,
+): Promise<string> {
+  switch (providerId) {
+    case 'ollama':
+      return ollamaChat(messages, systemPrompt)
+    case 'litellm':
+      return litellmChat(messages, systemPrompt)
+    case 'zai':
+      return zaiChat(messages, systemPrompt)
+    case 'openrouter':
+      return openRouterChat(messages, systemPrompt)
+    case 'huggingface':
+      return huggingfaceChat(messages, systemPrompt)
+    case 'openai-compatible':
+      return openaiCompatibleChat(messages, systemPrompt)
+    default:
+      throw new AIProviderError('No compatible AI provider is configured.')
+  }
+}
+
+export async function aiChatWithMetadata(
+  messages: ChatMessage[],
+  systemPrompt?: string,
+  options: AIChatOptions = {},
+): Promise<AIChatResult> {
+  const configuredIds = availableProviders().map((p) => p.id)
+  if (configuredIds.length === 0) {
+    throw new AIProviderError('No AI provider is configured.')
+  }
 
   // LiteLLM-style input guardrails: secrets must never reach a provider.
   if (guardrailsEnabled()) {
@@ -270,38 +313,525 @@ export async function aiChat(messages: ChatMessage[], systemPrompt?: string): Pr
     }
   }
 
-  try {
-    let result: string
-    switch (provider) {
-      case 'ollama':
-        result = await ollamaChat(messages, systemPrompt)
-        break
-      case 'litellm':
-        result = await litellmChat(messages, systemPrompt)
-        break
-      case 'zai':
-        result = await zaiChat(messages, systemPrompt)
-        break
-      case 'openrouter':
-        result = await openRouterChat(messages, systemPrompt)
-        break
-      case 'huggingface':
-        result = await huggingfaceChat(messages, systemPrompt)
-        break
-      case 'openai-compatible':
-        result = await openaiCompatibleChat(messages, systemPrompt)
-        break
-      default:
-        throw new AIProviderError('No compatible AI provider is configured.')
-    }
-    if (!result.trim()) throw new Error('empty_completion')
-    return result
-  } catch {
-    // Do not silently transmit user content to a different cloud provider or
-    // turn an infrastructure error into a successful-looking model response.
-    console.warn(`[AI] ${provider} completion failed; no cross-provider fallback was attempted`)
-    throw new AIProviderError('The configured AI provider did not complete the request.')
+  const allowedProviderIds = options.allowedProviderIds ?? configuredIds
+  const dataClass: DataClass = options.dataClass ?? 'private'
+  const routeReq = {
+    capability: 'text' as const,
+    allowedProviderIds,
+    dataClass,
+    preferredModel: options.preferredModel,
   }
+  const primary = routeRequest(routeReq)
+  if (!primary) {
+    throw new AIProviderError(
+      'No authorized AI provider is available for this content class (private content requires a local endpoint or explicit AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true).',
+    )
+  }
+
+  const attempts: RouteDecision[] = options.allowFallback
+    ? [primary, ...fallbackChain(routeReq, primary.provider.id)]
+    : [primary]
+
+  for (const decision of attempts) {
+    try {
+      const result = await dispatchToProvider(decision.provider.id, messages, systemPrompt)
+      if (!result.trim()) throw new Error('empty_completion')
+      return {
+        content: result,
+        provider: decision.provider.id,
+        model: decision.model,
+        localFirst: decision.localFirst,
+      }
+    } catch {
+      console.warn(
+        `[AI] ${decision.provider.id} completion failed (localFirst=${decision.localFirst}, allowFallback=${Boolean(options.allowFallback)})`,
+      )
+    }
+  }
+
+  throw new AIProviderError('The configured AI provider did not complete the request.')
+}
+
+export async function aiChat(
+  messages: ChatMessage[],
+  systemPrompt?: string,
+  options?: AIChatOptions,
+): Promise<string> {
+  const result = await aiChatWithMetadata(messages, systemPrompt, options)
+  return result.content
+}
+
+/**
+ * Streaming AI Gateway completion.
+ *
+ * Streams incremental token deltas from Ollama (`/api/chat` NDJSON) or
+ * OpenAI-compatible / LiteLLM / OpenRouter (`/v1/chat/completions` SSE) while
+ * enforcing the exact same input guardrails and local-first private-data
+ * routing policy as `aiChatWithMetadata()`. Falls back to single-chunk delivery
+ * when the active provider does not support streaming (e.g. Z.ai / HF).
+ */
+export async function aiChatStream(
+  messages: ChatMessage[],
+  systemPrompt: string | undefined,
+  options: AIChatOptions & {
+    onToken?: (delta: string) => void
+    signal?: AbortSignal
+  } = {},
+): Promise<AIChatResult> {
+  const configuredIds = availableProviders().map((p) => p.id)
+  if (configuredIds.length === 0) {
+    throw new AIProviderError('No AI provider is configured.')
+  }
+
+  if (guardrailsEnabled()) {
+    const transcript = [
+      ...(systemPrompt ? [systemPrompt] : []),
+      ...messages.map((m) => m.content),
+    ].join('\n')
+    const verdict = inspectAIInput(transcript)
+    if (!verdict.allowed) {
+      const blocked = verdict.findings.filter((f) => f.blocking).map((f) => f.detail)
+      throw new AIInputRejectedError(
+        'Your message appears to contain a credential or secret. It was not sent to any AI provider. Remove the secret and try again.',
+        blocked,
+      )
+    }
+  }
+
+  const allowedProviderIds = options.allowedProviderIds ?? configuredIds
+  const dataClass: DataClass = options.dataClass ?? 'private'
+  const routeReq = {
+    capability: 'text' as const,
+    allowedProviderIds,
+    dataClass,
+    preferredModel: options.preferredModel,
+  }
+  const primary = routeRequest(routeReq)
+  if (!primary) {
+    throw new AIProviderError(
+      'No authorized AI provider is available for this content class (private content requires a local endpoint or explicit AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true).',
+    )
+  }
+
+  const combinedSignal = options.signal
+    ? AbortSignal.any([providerSignal(), options.signal])
+    : providerSignal()
+
+  const providerId = primary.provider.id
+  const model = primary.model
+
+  const fullMessages = [
+    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+    ...messages,
+  ]
+
+  // Ollama NDJSON stream
+  if (providerId === 'ollama' && process.env.OLLAMA_URL) {
+    const url = process.env.OLLAMA_URL.replace(/\/+$/, '')
+    const res = await fetch(`${url}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: combinedSignal,
+      body: JSON.stringify({ model, messages: fullMessages, stream: true }),
+    })
+    if (!res.ok) throw new AIProviderError(`Ollama stream HTTP ${res.status}`)
+    if (!res.body) {
+      const data = await res.json().catch(() => ({}))
+      const text = String((data as any).message?.content || '').trim()
+      if (!text) throw new AIProviderError('Empty completion')
+      options.onToken?.(text)
+      return { content: text, provider: 'ollama', model, localFirst: primary.localFirst }
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    let full = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        try {
+          const parsed = JSON.parse(trimmed)
+          const delta = String(parsed?.message?.content || '')
+          if (delta) {
+            full += delta
+            options.onToken?.(delta)
+          }
+        } catch {
+          // ignore partial / non-JSON frame
+        }
+      }
+    }
+    if (buf.trim()) {
+      try {
+        const parsed = JSON.parse(buf.trim())
+        const delta = String(parsed?.message?.content || '')
+        if (delta) {
+          full += delta
+          options.onToken?.(delta)
+        }
+      } catch {}
+    }
+    if (!full.trim()) throw new AIProviderError('Empty stream completion')
+    return { content: full, provider: 'ollama', model, localFirst: primary.localFirst }
+  }
+
+  // OpenAI-compatible / LiteLLM / OpenRouter SSE stream
+  if (providerId === 'litellm' || providerId === 'openai' || providerId === 'openrouter') {
+    let endpoint = ''
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (providerId === 'litellm') {
+      endpoint = `${(process.env.LITELLM_URL || '').replace(/\/+$/, '')}/v1/chat/completions`
+      if (process.env.LITELLM_API_KEY) headers.Authorization = `Bearer ${process.env.LITELLM_API_KEY}`
+    } else if (providerId === 'openrouter') {
+      endpoint = 'https://openrouter.ai/api/v1/chat/completions'
+      headers.Authorization = `Bearer ${process.env.OPENROUTER_API_KEY}`
+    } else {
+      const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
+      endpoint = `${base}/chat/completions`
+      headers.Authorization = `Bearer ${process.env.OPENAI_API_KEY || process.env.AI_API_KEY}`
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: combinedSignal,
+      body: JSON.stringify({ model, messages: fullMessages, stream: true }),
+    })
+    if (!res.ok) throw new AIProviderError(`${providerId} stream HTTP ${res.status}`)
+    const ct = (res.headers.get('content-type') || '').toLowerCase()
+    if (!res.body || ct.includes('application/json')) {
+      const data = await res.json().catch(() => ({}))
+      const text = String((data as any)?.choices?.[0]?.message?.content || '').trim()
+      if (!text) throw new AIProviderError('Empty completion')
+      options.onToken?.(text)
+      return { content: text, provider: providerId, model, localFirst: primary.localFirst }
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    let full = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const rawLine of lines) {
+        const line = rawLine.trim()
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (!payload || payload === '[DONE]') continue
+        try {
+          const parsed = JSON.parse(payload)
+          const delta = String(parsed?.choices?.[0]?.delta?.content || parsed?.choices?.[0]?.message?.content || '')
+          if (delta) {
+            full += delta
+            options.onToken?.(delta)
+          }
+        } catch {}
+      }
+    }
+    if (!full.trim()) throw new AIProviderError('Empty stream completion')
+    return { content: full, provider: providerId, model, localFirst: primary.localFirst }
+  }
+
+  // Non-streaming fallback for other providers
+  const fallback = await aiChatWithMetadata(messages, systemPrompt, options)
+  options.onToken?.(fallback.content)
+  return fallback
+}
+
+// ---------- Multimodal Vision (consented live camera frame analysis) ----------
+
+const MAX_VISION_BYTES = 2 * 1024 * 1024 // 2 MB
+const VISION_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/
+
+function hasExpectedImageMagic(buf: Buffer, mimeType: 'image/jpeg' | 'image/png' | 'image/webp'): boolean {
+  if (mimeType === 'image/jpeg') {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+  }
+  if (mimeType === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    )
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    )
+  }
+  return false
+}
+
+export function validateVisionImageDataUrl(input: unknown): {
+  ok: true
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
+  base64: string
+  dataUrl: string
+  bytes: number
+} | { ok: false; error: string } {
+  if (typeof input !== 'string' || !input.trim()) {
+    return { ok: false, error: 'Missing image data URL' }
+  }
+  const trimmed = input.trim()
+  const match = trimmed.match(VISION_DATA_URL_RE)
+  if (!match) {
+    return { ok: false, error: 'Only inline JPEG, PNG, or WEBP data URLs are allowed' }
+  }
+  const mimeType = match[1] as 'image/jpeg' | 'image/png' | 'image/webp'
+  const base64 = match[2].replace(/\s+/g, '')
+  if (base64.length % 4 === 1) {
+    return { ok: false, error: 'Invalid base64 image encoding' }
+  }
+  const decoded = Buffer.from(base64, 'base64')
+  const bytes = decoded.byteLength
+  if (bytes <= 0 || bytes > MAX_VISION_BYTES) {
+    return { ok: false, error: `Image exceeds max size of ${MAX_VISION_BYTES} bytes` }
+  }
+  if (!hasExpectedImageMagic(decoded, mimeType)) {
+    return { ok: false, error: `Image bytes do not match declared ${mimeType} signature` }
+  }
+  return { ok: true, mimeType, base64, dataUrl: `data:${mimeType};base64,${base64}`, bytes }
+}
+
+export interface VisionCapability {
+  configured: boolean
+  permitted: boolean
+  localFirst: boolean
+  provider: string | null
+  model: string | null
+  blockedReason: string | null
+}
+
+/**
+ * Local-first vision provider selection with strict private-content policy enforcement.
+ *
+ * Priority order:
+ *  1. Local Ollama vision model (`OLLAMA_URL` + `OLLAMA_VISION_MODEL`)
+ *  2. Local LiteLLM proxy (`LITELLM_URL` pointing to a private/loopback host)
+ *  3. Local OpenAI-compatible endpoint (`OPENAI_BASE_URL` on private host + key)
+ *  4. External providers (remote LiteLLM, OpenAI, OpenRouter) ONLY when
+ *     `dataClass !== 'private'` OR `AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true`.
+ */
+export function getVisionCapability(dataClass: DataClass = 'private'): VisionCapability {
+  const allowExternalPrivate = process.env.AI_ALLOW_EXTERNAL_PRIVATE_CONTENT === 'true'
+  const externalAllowed = dataClass !== 'private' || allowExternalPrivate
+
+  const candidates: Array<{
+    provider: 'ollama' | 'litellm' | 'openai-compatible' | 'openrouter'
+    model: string
+    endpoint: string
+    local: boolean
+  }> = []
+
+  if (process.env.OLLAMA_URL && process.env.OLLAMA_VISION_MODEL) {
+    const endpoint = process.env.OLLAMA_URL.trim()
+    candidates.push({
+      provider: 'ollama',
+      model: process.env.OLLAMA_VISION_MODEL.trim(),
+      endpoint,
+      local: isPrivateEndpoint(endpoint),
+    })
+  }
+  if (process.env.LITELLM_URL) {
+    const endpoint = process.env.LITELLM_URL.trim()
+    candidates.push({
+      provider: 'litellm',
+      model: (process.env.LITELLM_VISION_MODEL || process.env.LITELLM_MODEL || 'gpt-4o-mini').trim(),
+      endpoint,
+      local: isPrivateEndpoint(endpoint),
+    })
+  }
+  if (process.env.OPENAI_API_KEY || process.env.AI_API_KEY) {
+    const endpoint = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').trim()
+    candidates.push({
+      provider: 'openai-compatible',
+      model: (process.env.AI_VISION_MODEL || process.env.AI_MODEL || 'gpt-4o-mini').trim(),
+      endpoint,
+      local: isPrivateEndpoint(endpoint),
+    })
+  }
+  if (process.env.OPENROUTER_API_KEY) {
+    candidates.push({
+      provider: 'openrouter',
+      model: (process.env.OPENROUTER_VISION_MODEL || 'meta-llama/llama-3.2-11b-vision-instruct:free').trim(),
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      local: false,
+    })
+  }
+
+  if (candidates.length === 0) {
+    return {
+      configured: false,
+      permitted: false,
+      localFirst: false,
+      provider: null,
+      model: null,
+      blockedReason: 'No vision-capable model is configured (set OLLAMA_VISION_MODEL or an OpenAI-compatible vision model).',
+    }
+  }
+
+  // Local-first selection: prefer local private endpoints first
+  const localChoice = candidates.find((c) => c.local)
+  if (localChoice) {
+    return {
+      configured: true,
+      permitted: true,
+      localFirst: true,
+      provider: localChoice.provider,
+      model: localChoice.model,
+      blockedReason: null,
+    }
+  }
+
+  const externalChoice = candidates[0]
+  if (externalAllowed) {
+    return {
+      configured: true,
+      permitted: true,
+      localFirst: false,
+      provider: externalChoice.provider,
+      model: externalChoice.model,
+      blockedReason: null,
+    }
+  }
+
+  return {
+    configured: true,
+    permitted: false,
+    localFirst: false,
+    provider: externalChoice.provider,
+    model: externalChoice.model,
+    blockedReason:
+      'External camera frame transmission is blocked for private sessions until AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true is enabled or a local OLLAMA_VISION_MODEL is configured.',
+  }
+}
+
+export async function aiVisionChat(
+  messages: ChatMessage[],
+  imageDataUrl: string,
+  systemPrompt?: string,
+  options: { dataClass?: DataClass; signal?: AbortSignal } = {},
+): Promise<{ content: string; provider: string; model: string; usedVision: boolean; localFirst: boolean }> {
+  const validated = validateVisionImageDataUrl(imageDataUrl)
+  if (!validated.ok) {
+    throw new AIProviderError(validated.error)
+  }
+
+  if (guardrailsEnabled()) {
+    const transcript = [
+      ...(systemPrompt ? [systemPrompt] : []),
+      ...messages.map((m) => m.content),
+    ].join('\n')
+    const verdict = inspectAIInput(transcript)
+    if (!verdict.allowed) {
+      const blocked = verdict.findings.filter((f) => f.blocking).map((f) => f.detail)
+      throw new AIInputRejectedError(
+        'Your message appears to contain a credential or secret. It was not sent to any AI provider.',
+        blocked,
+      )
+    }
+  }
+
+  const dataClass: DataClass = options.dataClass ?? 'private'
+  const cap = getVisionCapability(dataClass)
+  if (!cap.configured || !cap.provider || !cap.model) {
+    throw new AIProviderError(cap.blockedReason || 'No vision-capable model is configured.')
+  }
+  if (!cap.permitted) {
+    throw new AIProviderError(
+      cap.blockedReason ||
+        'External camera frame analysis requires AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true or a local OLLAMA_VISION_MODEL.',
+    )
+  }
+
+  const combinedSignal = options.signal
+    ? AbortSignal.any([providerSignal(), options.signal])
+    : providerSignal()
+
+  const lastIdx = messages.length - 1
+
+  if (cap.provider === 'ollama') {
+    const url = (process.env.OLLAMA_URL || 'http://localhost:11434').replace(/\/+$/, '')
+    const fullMessages = [
+      ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+      ...messages.map((m, i) =>
+        i === lastIdx && m.role === 'user'
+          ? { role: m.role, content: m.content, images: [validated.base64] }
+          : { role: m.role, content: m.content },
+      ),
+    ]
+    const res = await fetch(`${url}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: combinedSignal,
+      body: JSON.stringify({ model: cap.model, messages: fullMessages, stream: false }),
+    })
+    if (!res.ok) throw new AIProviderError(`Ollama vision HTTP ${res.status}`)
+    const data = await res.json()
+    const content = String(data.message?.content || '').trim()
+    if (!content) throw new AIProviderError('Empty vision completion')
+    return { content, provider: 'ollama', model: cap.model, usedVision: true, localFirst: cap.localFirst }
+  }
+
+  // OpenAI-compatible / LiteLLM / OpenRouter multimodal chat completions
+  let endpoint = ''
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (cap.provider === 'litellm') {
+    endpoint = `${(process.env.LITELLM_URL || '').replace(/\/+$/, '')}/v1/chat/completions`
+    if (process.env.LITELLM_API_KEY) headers.Authorization = `Bearer ${process.env.LITELLM_API_KEY}`
+  } else if (cap.provider === 'openrouter') {
+    endpoint = 'https://openrouter.ai/api/v1/chat/completions'
+    headers.Authorization = `Bearer ${process.env.OPENROUTER_API_KEY}`
+  } else {
+    const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
+    endpoint = `${base}/chat/completions`
+    headers.Authorization = `Bearer ${process.env.OPENAI_API_KEY || process.env.AI_API_KEY}`
+  }
+
+  const fullMessages = [
+    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+    ...messages.map((m, i) =>
+      i === lastIdx && m.role === 'user'
+        ? {
+            role: 'user',
+            content: [
+              { type: 'text', text: m.content },
+              { type: 'image_url', image_url: { url: validated.dataUrl } },
+            ],
+          }
+        : { role: m.role, content: m.content },
+    ),
+  ]
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    signal: combinedSignal,
+    body: JSON.stringify({ model: cap.model, messages: fullMessages, max_tokens: 500 }),
+  })
+  if (!res.ok) throw new AIProviderError(`${cap.provider} vision HTTP ${res.status}`)
+  const data = await res.json()
+  const content = String(data.choices?.[0]?.message?.content || '').trim()
+  if (!content) throw new AIProviderError('Empty vision completion')
+  return { content, provider: cap.provider, model: cap.model, usedVision: true, localFirst: cap.localFirst }
 }
 
 // ---------- High-level AI functions ----------

@@ -49,6 +49,13 @@ One file per finding class, written to fail if the vulnerability returns:
 | `session-registry.test.cjs` | revoked/expired/ambiguous sessions resolve to `null` rather than inheriting another device's row |
 | `upload-security.test.cjs` | magic-byte detection, allow-list enforcement, SVG/script payloads rejected, download headers |
 | `file-access.test.ts` | grant model: owner/participant/group/story/profile resolution, expiry, idempotency, public-decision caching, and that the `.cjs` core used by the socket server issues the same grants as the app facade |
+| `reply-idor-and-file-grants.test.ts` | `replyToId` IDOR prevention across REST and Socket.IO, SQLite `ON DELETE SET NULL` DDL, file-grant ownership, live revocation on block/unfriend/member-removal/profile-privacy/story-expiry |
+| `rest-authz-and-ssrf.test.ts` | centralized REST authorization (`src/lib/authz.ts`), authoritative `Block` table enforcement, schema alignment (`BroadcastMember.broadcastListId`, `Call.receiverId`), SSRF/push-endpoint validation (`src/lib/url-safety.ts`) |
+| `auth-session-cache-hardening.test.ts` | 2FA lockout, purpose-bound OTPs without enumeration, `/api/auth/register` & `/api/setup` hardening, short-lived HMAC DB-session-bound WS tokens (`src/lib/ws-token.cjs`), bounded `MemoryCache` & timed-out `ResilientCache.incr`, IP fallback in `write-limit.ts` |
+| `jara-governance-hardening.test.ts` | destination-validated AI locality, donor rate-limit 429 enforcement, tool kill-switch & sanitization, Jara admin lockdown, group responder fan-out |
+| `ops-and-runtime-hardening.test.ts` | Dockerfiles (`ws-token.cjs`), Caddy/Compose upstream parameterization, WAL-safe chmod-600 backup/restore scripts, upload filename sanitization, scheduled message filtering, WebRTC health 503 reporting |
+| `realtime-and-frontend-hardening.test.ts` | WebRTC `/api/webrtc/config` ICE/TURN fetch, `CallView` `onEnd` ref & `call:answer`, `Sidebar` real presence & sign-out disconnect, `ChatView` cursor pagination & in-place reactions, `/api/presence` dual timestamp sync, `socket-server.js` CORS/Redis/presence/call/scheduled-delivery hardening |
+| `pr27-audit-closures.test.ts` | Archive #30 (`XTransformPort` absent from both Caddyfiles), Web Push DNS-rebinding pinned `https.Agent` (`createPinnedHttpsAgent`), true streaming file download (`createReadStream` + bounded `validateUploadHeader`, no `readFile()`), live `ai-gateway.ts` private-data locality & opt-in fallback via `aiChat()`, live `ai-identity.ts` authorization & disclosure in `jara-responder.ts` |
 | `schema-variants.test.cjs` | the generated MySQL schema stays valid without needing Prisma's engine: no TEXT column is indexed or unique, indexed strings stay bounded, every variant keeps the canonical models and relation names, the migration indexes only bounded columns, and the generator refuses to emit a wide-text indexed column |
 
 ### `tests/integration/*.test.cjs` — integration
@@ -61,10 +68,12 @@ touches `DATABASE_URL`, a real mailbox or a real AI provider.
 | --- | --- |
 | `session-api.test.cjs` | NextAuth and legacy login, `/api/me`, session listing/revocation, private upload then download (403 for a stranger, 200 for a message recipient), socket disconnect after revocation, logout; Jara history injection refused; group per-user delete visibility; AI provider isolation |
 | `authz-drift.test.cjs` | REST routes import the shared authorization helper instead of re-deriving it, and the helper's answers match the expected matrix for every relationship state |
-| `db-runtime.test.cjs` | the SQLite runtime: `Date`/`Boolean` coercion, `$transaction` (callback + array, rollback on throw), `groupBy`/`aggregate`, the full `include` matrix, nested writes with rollback and nested ids surviving a transaction, boot refusal on a half-migrated database, metadata coverage of all 52 models, and relation filters in `where` (`some`/`none`/nested `every`, unknown fields rejected instead of ignored) |
+| `db-runtime.test.cjs` | the SQLite runtime: `Date`/`Boolean` coercion, `$transaction` (callback + array, rollback on throw), `groupBy`/`aggregate`, the full `include` matrix, nested writes with rollback and nested ids surviving a transaction, boot refusal on a half-migrated database, metadata coverage of all 53 models, and relation filters in `where` (`some`/`none`/nested `every`, unknown fields rejected instead of ignored) |
+| `db-runtime-correctness.test.cjs` | SQLite ORM relation filter/include correctness, staged interactive `$transaction` isolation, and Prisma 6 native MySQL runtime contract |
 | `polls.test.cjs` | poll creation validation (blank/duplicate/too many options, past expiry, non-member), participant-only voting and reads, option-range checks, concurrent votes collapsing to one, expiry closing a poll while preserving its tally |
 | `socket-authz.test.cjs` | handshake rejects missing/expired/revoked tokens, event authorization, scoped presence |
 | `socket-conversation.test.cjs` | the conversation protocol the chat UI speaks: `message:send` with a `conversationId` is stored **with** that id and delivered to every member, a non-member is refused, `message:react` toggles and broadcasts, `typing:start`/`typing:stop` reach the peer, `message:read` advances `lastReadAt`, and `message:delete` reaches all members |
+| `streaming-orphan-backup.test.cjs` | live HTTP streaming downloads (`HEAD`, chunked `GET`, concurrent `206` byte ranges, `416`, `401`/`403` authz), dry-run orphan-file audit (`scripts/audit-orphan-files.mjs`) across all 6 classifications + `--delete` refusal, and isolated WAL-safe SQLite `scripts/backup.sh` + `scripts/restore.sh` round-trip (`chmod 600`, `.env` exclusion, `--dry-run`, full recovery) |
 | `friends.test.cjs`, `security.test.cjs` | friend request/accept contract, blocked and unauthorized access paths |
 
 ### `tests/e2e/*.spec.ts` — Playwright
@@ -112,13 +121,17 @@ Last full local run on this branch:
 
 | Command | Result |
 | --- | --- |
+| `npm run env:check` | PASS |
 | `npm run typecheck` | 0 errors |
-| `npm run lint` | 0 errors, 0 warnings |
-| `npm run schema:check` | PASS (variants, metadata, DDL, MySQL migration, drift) |
-| `npm run test:unit` + `test:security` | 69/69 pass (the security suite includes `schema-variants.test.cjs`, which also needs `node --test` for the plain-`.cjs` case files) |
-| `npm run test:integration` | 20/20 pass |
-| `npm run build` | clean |
-| `npm run test:e2e` | **not run locally** — browsers unavailable here; **passed in CI** (`run 45443423939`, step 21 `Playwright end-to-end tests: success`) |
+| `npm run lint` | 0 errors (core JS/TS/React safety rules enabled, including `socket-server.js`) |
+| `npm run schema:check` | PASS (53 canonical models, 599 columns, variants, metadata, DDL, MySQL migration, drift, parity) |
+| `node --check socket-server.js` | PASS |
+| `node scripts/check-docker-manifest.mjs` | PASS (2 Dockerfiles verified) |
+| `npm run test:unit` | 51/51 pass |
+| `npm run test:security` | 151/151 pass |
+| `npm run build` | clean standalone build |
+| `npm run test:integration` | 63/63 pass |
+| `npm run test:e2e` | **not run locally** (no Chromium in sandbox); executed in CI (`.github/workflows/ci.yml`) |
 
 Integration tests need a fresh standalone build; each run logs the additive
 migrations it applied, which is expected on a new database file.

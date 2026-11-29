@@ -1,47 +1,70 @@
 {
-  "name": "FriendConnect — Personal messaging",
+  "id": "/",
+  "name": "FriendConnect — Private Personal Messaging",
   "short_name": "FriendConnect",
-  "description": "Private personal communication app with chat, voice & video calls.",
+  "description": "Private WhatsApp-like personal messaging, voice & video calls, and Jara AI assistant. Install directly on your device without Play Store.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
-  "orientation": "any",
+  "display_override": ["standalone", "window-controls-overlay", "minimal-ui"],
+  "orientation": "portrait-primary",
   "background_color": "#0a0a0a",
   "theme_color": "#10b981",
   "categories": ["social", "communication"],
   "icons": [
     {
-      "src": "/friendconnect-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/friendconnect-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     },
     {
       "src": "/friendconnect-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "maskable"
     },
     {
       "src": "/friendconnect-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/friendconnect-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/friendconnect-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ],
   "shortcuts": [
     {
       "name": "Chats",
+      "short_name": "Chats",
       "url": "/?view=chats",
-      "description": "Open your conversations"
+      "description": "Open your private conversations",
+      "icons": [{ "src": "/friendconnect-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Jara AI",
+      "short_name": "Jara",
+      "url": "/?view=jara",
+      "description": "Chat, voice, or video call with Jara AI",
+      "icons": [{ "src": "/friendconnect-icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "New chat",
+      "short_name": "New",
       "url": "/?action=new-chat",
-      "description": "Start a new conversation"
+      "description": "Start a new private conversation",
+      "icons": [{ "src": "/friendconnect-icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ],
-  "screenshots": [],
   "prefer_related_applications": false
 }

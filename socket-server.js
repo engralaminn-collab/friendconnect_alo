@@ -31,8 +31,8 @@ const {
   isMessageParticipant,
   canInteract,
   canSendInConversation,
-  canReadConversation,
   normalizeMessageContent,
+  validateReplyTarget,
   eventRateLimit,
   isJaraId,
   JARA_IDS,
@@ -48,7 +48,12 @@ const { deleteExpiredStories, resolveRetentionDays } = require('./src/lib/story-
 fileAccess.setStoreProvider(() => prisma)
 
 const PORT = Number(process.env.SOCKET_PORT || 3003)
-const APP_ORIGIN = process.env.APP_ORIGIN || process.env.NEXTAUTH_URL || true
+const IS_PRODUCTION = process.env.NODE_ENV === 'production'
+const RAW_APP_ORIGIN = (process.env.APP_ORIGIN || process.env.NEXTAUTH_URL || '').trim()
+const APP_ORIGIN = RAW_APP_ORIGIN || (IS_PRODUCTION ? false : true)
+if (IS_PRODUCTION && !RAW_APP_ORIGIN) {
+  console.warn('[socket] APP_ORIGIN / NEXTAUTH_URL is unset in production; cross-origin Socket.IO requests will be denied')
+}
 const INTERNAL_SECRET =
   process.env.SOCKET_INTERNAL_SECRET ||
   process.env.NEXTAUTH_SECRET ||
@@ -153,7 +158,10 @@ const server = http.createServer((req, res) => {
 
 const io = new Server(server, {
   cors: {
-    origin: APP_ORIGIN === true ? true : APP_ORIGIN.split(',').map((s) => s.trim()),
+    origin:
+      typeof APP_ORIGIN === 'boolean'
+        ? APP_ORIGIN
+        : APP_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -168,9 +176,25 @@ if (process.env.REDIS_URL) {
   try {
     const { createAdapter } = require('@socket.io/redis-adapter')
     const { Redis } = require('ioredis')
-    const pub = new Redis(process.env.REDIS_URL)
+    const attachRedisErrorLogger = (client, label) => {
+      let lastLog = 0
+      client.on('error', (err) => {
+        const now = Date.now()
+        if (now - lastLog > 10_000) {
+          lastLog = now
+          console.warn(`[socket] redis ${label} error:`, err?.message || err)
+        }
+      })
+    }
+    const pub = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null })
     const sub = pub.duplicate()
-    rateRedis = pub.duplicate()
+    rateRedis = new Redis(process.env.REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+    })
+    attachRedisErrorLogger(pub, 'pub')
+    attachRedisErrorLogger(sub, 'sub')
+    attachRedisErrorLogger(rateRedis, 'rate')
     io.adapter(createAdapter(pub, sub))
     console.log('[socket] redis adapter enabled')
   } catch (e) {
@@ -183,13 +207,15 @@ const socketUserMap = new Map()
 const inCall = new Set()
 const localRateBuckets = new Map()
 
+const SOCKET_INCR_EXPIRE_LUA =
+  'local c = redis.call("INCR", KEYS[1]) if c == 1 or redis.call("TTL", KEYS[1]) == -1 then redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1])) end return c'
+
 async function allowLimit(key, max, windowSeconds) {
   if (rateRedis) {
     try {
-      const count = await rateRedis.incr(key)
-      if (count === 1) await rateRedis.expire(key, windowSeconds)
+      const count = Number(await rateRedis.eval(SOCKET_INCR_EXPIRE_LUA, 1, key, Math.max(1, Math.ceil(windowSeconds))))
       return count <= max
-    } catch (e) {
+    } catch {
       console.warn('[socket] shared rate-limit store unavailable; using process-local limit')
     }
   }
@@ -234,47 +260,74 @@ function emitToUser(userId, event, payload) {
   io.to(`user:${userId}`).emit(event, payload)
 }
 
+async function touchPresence(userId, when = new Date()) {
+  if (!userId) return
+  await Promise.all([
+    prisma.user.update({ where: { id: userId }, data: { lastSeenAt: when } }).catch(() => {}),
+    prisma.profile.updateMany({ where: { userId }, data: { lastSeen: when } }).catch(() => {}),
+  ])
+}
+
 async function broadcastPresenceFor(userId, online) {
-  const friendships = await prisma.friendship.findMany({
-    where: {
-      status: 'ACCEPTED',
-      OR: [{ requesterId: userId }, { receiverId: userId }],
-    },
-  }).catch(() => [])
-  const friendIds = friendships.map((f) => f.requesterId === userId ? f.receiverId : f.requesterId)
-  for (const friendId of friendIds) {
-    const blocked = await prisma.block.findFirst({
-      where: { OR: [{ fromId: userId, toId: friendId }, { fromId: friendId, toId: userId }] },
-      select: { id: true },
-    }).catch(() => ({ id: 'blocked' }))
-    if (blocked) continue
-    const profile = await prisma.profile.findUnique({ where: { userId }, select: { profileVisibility: true } }).catch(() => null)
-    if (!profile || profile.profileVisibility === 'PRIVATE') continue
+  // Check the broadcasting user's visibility ONCE (O(1) instead of O(F)) and
+  // batch-load blocks ONCE instead of running O(F^2) snapshot rebuilds.
+  const [profile, friendships, blocks] = await Promise.all([
+    prisma.profile.findUnique({ where: { userId }, select: { profileVisibility: true } }).catch(() => null),
+    prisma.friendship.findMany({
+      where: {
+        status: 'ACCEPTED',
+        OR: [{ requesterId: userId }, { receiverId: userId }],
+      },
+      select: { requesterId: true, receiverId: true },
+    }).catch(() => []),
+    prisma.block.findMany({
+      where: { OR: [{ fromId: userId }, { toId: userId }] },
+      select: { fromId: true, toId: true },
+    }).catch(() => []),
+  ])
+  if (!profile || profile.profileVisibility === 'PRIVATE') return
+  const blockedIds = new Set(blocks.map((b) => (b.fromId === userId ? b.toId : b.fromId)))
+  for (const f of friendships) {
+    const friendId = f.requesterId === userId ? f.receiverId : f.requesterId
+    if (blockedIds.has(friendId)) continue
     emitToUser(friendId, 'presence', { userId, online: !!online })
-    await sendPresenceSnapshot(friendId)
   }
 }
 
 async function sendPresenceSnapshot(userId) {
-  const friendships = await prisma.friendship.findMany({
-    where: {
-      status: 'ACCEPTED',
-      OR: [{ requesterId: userId }, { receiverId: userId }],
-    },
-  }).catch(() => [])
-  const friendIds = friendships.map((f) => f.requesterId === userId ? f.receiverId : f.requesterId)
-  const visible = []
-  for (const friendId of friendIds) {
-    if (!(await isUserOnline(friendId))) continue
-    const [blocked, profile] = await Promise.all([
-      prisma.block.findFirst({
-        where: { OR: [{ fromId: userId, toId: friendId }, { fromId: friendId, toId: userId }] },
-        select: { id: true },
-      }).catch(() => ({ id: 'blocked' })),
-      prisma.profile.findUnique({ where: { userId: friendId }, select: { profileVisibility: true } }).catch(() => null),
-    ])
-    if (!blocked && profile && profile.profileVisibility !== 'PRIVATE') visible.push(friendId)
+  const [friendships, blocks] = await Promise.all([
+    prisma.friendship.findMany({
+      where: {
+        status: 'ACCEPTED',
+        OR: [{ requesterId: userId }, { receiverId: userId }],
+      },
+      select: { requesterId: true, receiverId: true },
+    }).catch(() => []),
+    prisma.block.findMany({
+      where: { OR: [{ fromId: userId }, { toId: userId }] },
+      select: { fromId: true, toId: true },
+    }).catch(() => []),
+  ])
+  const blockedIds = new Set(blocks.map((b) => (b.fromId === userId ? b.toId : b.fromId)))
+  const candidateIds = friendships
+    .map((f) => (f.requesterId === userId ? f.receiverId : f.requesterId))
+    .filter((id) => !blockedIds.has(id))
+
+  const onlineCandidates = []
+  for (const friendId of candidateIds) {
+    if (await isUserOnline(friendId)) onlineCandidates.push(friendId)
   }
+  const profiles = onlineCandidates.length
+    ? await prisma.profile.findMany({
+        where: { userId: { in: onlineCandidates } },
+        select: { userId: true, profileVisibility: true },
+      }).catch(() => [])
+    : []
+  const visibility = new Map(profiles.map((p) => [p.userId, p.profileVisibility]))
+  const visible = onlineCandidates.filter((id) => {
+    const vis = visibility.get(id)
+    return vis !== undefined && vis !== 'PRIVATE'
+  })
   emitToUser(userId, 'online:update', visible)
   emitToUser(userId, 'onlineUsers', visible)
   for (const friendId of visible) emitToUser(userId, 'presence', { userId: friendId, online: true })
@@ -320,13 +373,23 @@ io.on('connection', (socket) => {
     socket.emit('auth:ok', { userId: user.id })
     await sendPresenceSnapshot(user.id)
     if (onlineUsers.get(user.id).size === 1) await broadcastPresenceFor(user.id, true)
-    await prisma.profile.updateMany({ where: { userId: user.id }, data: { lastSeen: new Date() } }).catch(() => {})
+    await touchPresence(user.id)
     return true
   }
 
   if (socket.data.pendingUser) {
     bindUser(socket.data.pendingUser)
   }
+
+  socket.on('presence:heartbeat', async (_payload, ack) => {
+    const me = requireAuth()
+    if (!me) {
+      if (typeof ack === 'function') ack({ ok: false })
+      return
+    }
+    await touchPresence(me)
+    if (typeof ack === 'function') ack({ ok: true })
+  })
 
   socket.on('auth', async (_payload, ack) => {
     // Authentication is completed and bound during the handshake. The legacy
@@ -433,6 +496,12 @@ io.on('connection', (socket) => {
       if (!normalized.ok) return fail(normalized.error)
       const content = normalized.content
       try {
+        const replyCheck = await validateReplyTarget(prisma, {
+          replyToId: data.replyToId,
+          userId: senderId,
+          conversationId,
+        })
+        if (!replyCheck.ok) return fail(replyCheck.error)
         const peers = await conversationPeers(conversationId, senderId)
         const msg = await prisma.message.create({
           data: {
@@ -444,7 +513,7 @@ io.on('connection', (socket) => {
             receiverId: peers.length === 1 ? peers[0] : null,
             content,
             type: data.type || 'text',
-            replyToId: typeof data.replyToId === 'string' ? data.replyToId : null,
+            replyToId: replyCheck.replyToId,
             status: 'SENT',
           },
         })
@@ -493,6 +562,15 @@ io.on('connection', (socket) => {
           return
         }
       }
+      const replyCheck = await validateReplyTarget(prisma, {
+        replyToId: data.replyToId,
+        userId: senderId,
+        receiverId: data.receiverId,
+      })
+      if (!replyCheck.ok) {
+        if (typeof ack === 'function') ack({ ok: false, error: replyCheck.error })
+        return
+      }
       const msg = await prisma.message.create({
         data: {
           senderId,
@@ -503,7 +581,7 @@ io.on('connection', (socket) => {
           fileName: data.fileName || null,
           fileSize: data.fileSize || null,
           mimeType: data.mimeType || null,
-          replyToId: data.replyToId || null,
+          replyToId: replyCheck.replyToId,
           status: await isUserOnline(data.receiverId) ? 'DELIVERED' : 'SENT',
         },
       })
@@ -565,6 +643,15 @@ io.on('connection', (socket) => {
           return
         }
       }
+      const groupReplyCheck = await validateReplyTarget(prisma, {
+        replyToId: data.replyToId,
+        userId: senderId,
+        groupId: data.groupId,
+      })
+      if (!groupReplyCheck.ok) {
+        if (typeof ack === 'function') ack({ ok: false, error: groupReplyCheck.error })
+        return
+      }
       const msg = await prisma.message.create({
         data: {
           senderId,
@@ -575,7 +662,7 @@ io.on('connection', (socket) => {
           fileName: data.fileName || null,
           fileSize: data.fileSize || null,
           mimeType: data.mimeType || null,
-          replyToId: data.replyToId || null,
+          replyToId: groupReplyCheck.replyToId,
           status: 'SENT',
         },
         include: { sender: { include: { profile: true } } },
@@ -648,7 +735,9 @@ io.on('connection', (socket) => {
     const me = requireAuth()
     if (!me || typeof conversationId !== 'string') return
     if (!(await requireMembership(conversationId, me))) return
-    for (const userId of await memberIdsOf(conversationId)) {
+    const members = await memberIdsOf(conversationId)
+    if (!(await canSendInConversation(prisma, me, members))) return
+    for (const userId of members) {
       if (userId !== me) emitToUser(userId, 'typing:update', { conversationId, userId: me, isTyping })
     }
   }
@@ -808,24 +897,50 @@ io.on('connection', (socket) => {
     for (const userId of recipients) emitToUser(userId, 'message:deleted', payload)
   })
 
-  socket.on('message:edit', async ({ messageId, content }, ack) => {
+  socket.on('message:edit', async ({ messageId, content } = {}, ack) => {
     const me = requireAuth()
-    if (!me || !messageId) {
-      if (typeof ack === 'function') ack({ ok: false })
+    if (!me || typeof messageId !== 'string') {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Unauthorized' })
+      return
+    }
+    const cleanContent = normalizeMessageContent(content)
+    if (cleanContent === null || cleanContent.trim().length === 0) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Invalid message content' })
       return
     }
     const msg = await prisma.message.findUnique({ where: { id: messageId } })
-    if (!msg || msg.senderId !== me) {
-      if (typeof ack === 'function') ack({ ok: false })
+    if (!msg || msg.senderId !== me || msg.deletedFor === 'everyone') {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Cannot edit message' })
       return
+    }
+    if (msg.conversationId) {
+      const members = await memberIdsOf(msg.conversationId)
+      if (!members.includes(me) || !(await canSendInConversation(prisma, me, members))) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Cannot edit message in this conversation' })
+        return
+      }
+    } else if (msg.receiverId) {
+      if (!(await canInteract(prisma, me, msg.receiverId, 'messagePermission'))) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Cannot edit message to this user' })
+        return
+      }
+    } else if (msg.groupId) {
+      const membership = await prisma.groupMember.findUnique({
+        where: { groupId_userId: { groupId: msg.groupId, userId: me } },
+      }).catch(() => null)
+      if (!membership) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Not a group member' })
+        return
+      }
     }
     const updated = await prisma.message.update({
       where: { id: messageId },
-      data: { content: String(content || ''), edited: true, editedAt: new Date() },
+      data: { content: cleanContent, edited: true, editedAt: new Date() },
     })
     const payload = {
       id: messageId,
       conversationId: msg.conversationId ?? null,
+      groupId: msg.groupId ?? null,
       content: updated.content,
       edited: true,
       editedAt: updated.editedAt.toISOString(),
@@ -834,6 +949,9 @@ io.on('connection', (socket) => {
       for (const userId of await memberIdsOf(msg.conversationId)) {
         emitToUser(userId, 'message:updated', payload)
       }
+    } else if (msg.groupId) {
+      const groupMembers = await prisma.groupMember.findMany({ where: { groupId: msg.groupId }, select: { userId: true } }).catch(() => [])
+      for (const m of groupMembers) emitToUser(m.userId, 'message:edited', payload)
     } else if (msg.receiverId) {
       emitToUser(msg.receiverId, 'message:edited', payload)
       emitToUser(msg.senderId, 'message:edited', payload)
@@ -858,7 +976,7 @@ io.on('connection', (socket) => {
     // Re-check current block and call-visibility policy on every signaling event.
     if (!(await canInteract(prisma, me, target, 'callPermission'))) return false
 
-    if (event === 'call:accepted') {
+    if (event === 'call:accepted' || (event === 'call:answer' && isCallee && call.status === 'ringing')) {
       if (!isCallee || call.status !== 'ringing') return false
       await prisma.call.update({ where: { id: callId }, data: { status: 'connected', answeredAt: new Date() } }).catch(() => {})
       inCall.add(me)
@@ -946,10 +1064,9 @@ io.on('connection', (socket) => {
   socket.on('call:ringing', (p = {}) => { relayCall('call:ringing', p).catch(() => {}) })
   socket.on('call:accepted', (p = {}) => { relayCall('call:accepted', p).catch(() => {}) })
   socket.on('call:rejected', (p = {}) => { relayCall('call:rejected', p).catch(() => {}) })
-  socket.on('call:reject', (p = {}) => { relayCall('call:rejected', p).catch(() => {}) })
   socket.on('call:busy', (p = {}) => { relayCall('call:busy', p).catch(() => {}) })
   socket.on('call:offer', (p = {}) => { relayCall('call:offer', { ...p, sdp: p.sdp || p.offer }).catch(() => {}) })
-  socket.on('call:answer', (p = {}) => { relayCall('call:answer', { ...p, sdp: p.sdp || p.answer }, ['call:accepted']).catch(() => {}) })
+  socket.on('call:answer', (p = {}) => { relayCall('call:answer', { ...p, answer: p.answer || p.sdp, sdp: p.sdp || p.answer }, ['call:accepted']).catch(() => {}) })
   socket.on('call:ice', (p = {}) => { relayCall('call:ice', p, ['call:ice-candidate']).catch(() => {}) })
   socket.on('call:ice-candidate', (p = {}) => { relayCall('call:ice-candidate', p, ['call:ice']).catch(() => {}) })
   socket.on('call:connected', (p = {}) => { relayCall('call:connected', p).catch(() => {}) })
@@ -971,7 +1088,7 @@ io.on('connection', (socket) => {
         inCall.delete(userId)
         if (!(await isUserOnline(userId))) {
           await broadcastPresenceFor(userId, false)
-          await prisma.profile.updateMany({ where: { userId }, data: { lastSeen: new Date() } }).catch(() => {})
+          await touchPresence(userId)
         }
       }
     }
@@ -992,7 +1109,24 @@ async function notifyUser(userId, n) {
   })
 }
 
+const INSTANCE_ID = `sock-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+
+async function acquireJobLease(leaseKey, ttlSeconds) {
+  if (!rateRedis) return true
+  try {
+    const res = await rateRedis.set(leaseKey, INSTANCE_ID, 'EX', ttlSeconds, 'NX')
+    return res === 'OK'
+  } catch {
+    // Graceful degradation on transient Redis error unless fail-closed is configured
+    return process.env.REDIS_OUTAGE_POLICY !== 'fail-closed'
+  }
+}
+
 async function runJobs() {
+  // Multi-instance lease prevents duplicate reminder/story/call sweeps across replicas
+  const hasLease = await acquireJobLease('fc:socket:jobs-lease', 25)
+  if (!hasLease) return
+
   const now = new Date()
   // Finding 26: expired sessions cannot authenticate; remove them.
   try {
@@ -1011,6 +1145,8 @@ async function runJobs() {
   try {
     const expired = await expireStaleRingingCalls(prisma, { now })
     for (const call of expired) {
+      inCall.delete(call.callerId)
+      inCall.delete(call.receiverId)
       const payload = { callId: call.id, status: 'missed' }
       emitToUser(call.callerId, 'call:timeout', payload)
       emitToUser(call.receiverId, 'call:timeout', payload)
@@ -1019,6 +1155,14 @@ async function runJobs() {
     console.warn('[jobs] ringing calls', e.message)
   }
   try {
+    // Recover any scheduled messages whose worker crashed after claiming
+    // (`status: 'DELIVERING'`) before finalizing delivery, once the 60s lease expires.
+    const staleClaimCutoff = new Date(now.getTime() - 60_000)
+    await prisma.message.updateMany({
+      where: { status: 'DELIVERING', scheduledFor: { lte: now }, updatedAt: { lte: staleClaimCutoff } },
+      data: { status: 'SENT' },
+    }).catch(() => {})
+
     const due = await prisma.message.findMany({
       // Finding 9: cancelling a scheduled message sets `status` to CANCELLED
       // instead of deleting the row, so the audit trail survives. The `status:
@@ -1028,13 +1172,23 @@ async function runJobs() {
       take: 50,
     })
     for (const msg of due) {
-      if (!msg.receiverId && !msg.groupId) continue
+      if (!msg.receiverId && !msg.groupId && !msg.conversationId) continue
       if (!msg.content && !msg.fileUrl) continue
+      // Two-phase recoverable claim: transition atomically to 'DELIVERING'
+      // while retaining `scheduledFor` so a crash before emit is recovered on a
+      // subsequent tick, then finalize to `{ status: 'SENT', scheduledFor: null }`.
+      const claimed = await prisma.message.updateMany({
+        where: { id: msg.id, scheduledFor: { not: null }, status: 'SENT' },
+        data: { status: 'DELIVERING', updatedAt: now },
+      }).catch(() => ({ count: 0 }))
+      if (!claimed.count) continue
+
       const payload = {
         id: msg.id,
         senderId: msg.senderId,
         receiverId: msg.receiverId,
         groupId: msg.groupId,
+        conversationId: msg.conversationId,
         content: msg.content,
         type: msg.type,
         fileUrl: msg.fileUrl,
@@ -1042,11 +1196,41 @@ async function runJobs() {
         createdAt: msg.createdAt.toISOString(),
         scheduled: true,
       }
-      if (msg.receiverId) {
+      let delivered = false
+      if (msg.conversationId) {
+        const members = await memberIdsOf(msg.conversationId)
+        if (!members.includes(msg.senderId) || !(await canSendInConversation(prisma, msg.senderId, members))) {
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
+          continue
+        }
+        for (const userId of members) emitToUser(userId, 'message:new', payload)
+        delivered = true
+      } else if (msg.groupId) {
+        const membership = await prisma.groupMember.findUnique({
+          where: { groupId_userId: { groupId: msg.groupId, userId: msg.senderId } },
+        }).catch(() => null)
+        if (!membership) {
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
+          continue
+        }
+        const members = await prisma.groupMember.findMany({ where: { groupId: msg.groupId }, select: { userId: true } }).catch(() => [])
+        for (const m of members) emitToUser(m.userId, 'group:message:new', payload)
+        delivered = true
+      } else if (msg.receiverId) {
+        if (!(await canInteract(prisma, msg.senderId, msg.receiverId, 'messagePermission'))) {
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
+          continue
+        }
         emitToUser(msg.receiverId, 'message:new', payload)
         emitToUser(msg.senderId, 'message:new', payload)
+        delivered = true
       }
-      await prisma.message.update({ where: { id: msg.id }, data: { scheduledFor: null } }).catch(() => {})
+      if (delivered) {
+        await prisma.message.update({
+          where: { id: msg.id },
+          data: { status: 'SENT', scheduledFor: null },
+        }).catch(() => {})
+      }
     }
   } catch (e) {
     console.warn('[jobs] scheduled messages', e.message)
@@ -1058,12 +1242,17 @@ async function runJobs() {
       take: 50,
     })
     for (const r of reminders) {
+      // Atomic conditional claim prevents duplicate reminder notifications across overlapping ticks/replicas.
+      const claimed = await prisma.messageReminder.updateMany({
+        where: { id: r.id, notified: false },
+        data: { notified: true },
+      }).catch(() => ({ count: 0 }))
+      if (!claimed.count) continue
       await notifyUser(r.userId, {
         type: 'reminder',
         title: 'Message reminder',
         body: r.message?.content?.slice(0, 80) || 'You asked to be reminded about a message',
       })
-      await prisma.messageReminder.update({ where: { id: r.id }, data: { notified: true } })
     }
   } catch (e) {
     console.warn('[jobs] reminders', e.message)

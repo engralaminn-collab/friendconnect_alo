@@ -46,7 +46,6 @@ const note = (name) => noted.add(name)
 
 const problems = [] // FAIL — blocks in prod/ci
 const warnings = [] // WARN — informational everywhere
-const notes = []    // OK — shown as configured (name only)
 
 const requireInProd = ['DATABASE_URL', 'NEXTAUTH_SECRET']
 
@@ -146,6 +145,20 @@ if (!aiProvider) warnings.push('No AI provider configured (OLLAMA_URL / LITELLM_
 
 if (!get('SMTP_HOST') && !get('RESEND_API_KEY')) warnings.push('No email provider configured (SMTP_HOST / RESEND_API_KEY) — OTP codes will be logged in non-production only')
 if (!get('REDIS_URL')) warnings.push('REDIS_URL is not set — cache/rate-limit falls back to in-memory (single instance only)')
+
+const appInstances = Number(get('APP_INSTANCES') || '1')
+const isMultiInstance = get('MULTI_INSTANCE') === 'true' || (Number.isFinite(appInstances) && appInstances > 1)
+if (isMultiInstance) {
+  if (!get('REDIS_URL')) {
+    problems.push('MULTI_INSTANCE=true (or APP_INSTANCES>1) requires REDIS_URL for shared rate limits, TOTP replay defense, distributed locks, and Socket.IO pub/sub')
+  }
+  if (get('DATABASE_URL')?.startsWith('file:')) {
+    problems.push('MULTI_INSTANCE=true cannot run with SQLite (DATABASE_URL starts with file:) — use MySQL/MariaDB')
+  }
+  if (get('TRUST_PROXY') !== 'true') {
+    warnings.push('MULTI_INSTANCE=true without TRUST_PROXY=true — ensure your reverse proxy/load balancer forwarding policy is intentional')
+  }
+}
 
 if (isProdLike) {
   if (get('DB_ALLOW_SQLITE_FALLBACK') === 'true') problems.push('DB_ALLOW_SQLITE_FALLBACK=true is ignored in production and must not be relied on')

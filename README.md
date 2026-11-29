@@ -8,16 +8,18 @@ Private social platform: friends, chat, groups, stories, voice/video calls.
 |---|---|
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | processes, request/authorization flow, database layer, schema pipeline, files, realtime |
 | [`docs/TESTING.md`](docs/TESTING.md) | every test suite, what it proves, what is verified in CI only |
-| [`docs/REMEDIATION_REPORT.md`](docs/REMEDIATION_REPORT.md) | the 17 review findings: what was wrong, what changed, how it is proven, residual risks |
+| [`docs/AUDIT_REMEDIATION_2026-11-28.md`](docs/AUDIT_REMEDIATION_2026-11-28.md) | full-stack security, database, realtime, UI, and ops audit remediation |
+| [`docs/REMEDIATION_REPORT.md`](docs/REMEDIATION_REPORT.md) | earlier 17-finding review history |
 | [`docs/DEPLOYMENT_AND_RECOVERY.md`](docs/DEPLOYMENT_AND_RECOVERY.md) | deploy, backup, restore, rollback |
 | [`docs/archive/`](docs/archive/README.md) | superseded audits and build history — **not** current behaviour |
 
 ## Stack
 
-- Next.js 16 (App Router) + TypeScript + Tailwind CSS 4 + shadcn/ui
-- Prisma + MySQL 8
-- Socket.IO realtime (`socket-server.js`, port 3003)
-- WebRTC (STUN + optional Coturn TURN)
+- Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui
+- Active chat & Jara UI under `src/components/chat/` and `src/components/jara/`
+- Prisma 6 (`PrismaClient`) + MySQL 8 (production) or `better-sqlite3` (local/dev)
+- Socket.IO realtime (`socket-server.js`, port 3003) with short-lived HMAC WS tokens (`src/lib/ws-token.cjs`)
+- WebRTC (STUN + runtime `/api/webrtc/config` HMAC Coturn TURN)
 - PM2 + Caddy (Let's Encrypt) or Docker Compose
 
 ## Quick start (development)
@@ -62,8 +64,8 @@ these checks.
 Database is chosen by `DATABASE_URL`:
 
 - `file:./db/custom.db` → SQLite via `better-sqlite3` (local/dev, no Prisma engine needed).
-- `mysql://user:pass@127.0.0.1:3306/db` → MySQL 8 through Prisma Client + `@prisma/adapter-mariadb`
-  (run `npx prisma generate` and `npx prisma migrate deploy` first; `scripts/deploy.sh` does both).
+- `mysql://user:pass@127.0.0.1:3306/db` → MySQL 8 through native Prisma 6 `PrismaClient`
+  (run `npx prisma generate --schema prisma/schema.mysql.prisma` and `npx prisma migrate deploy` first; `scripts/deploy.sh` does both).
   Copy existing SQLite data with `node scripts/sqlite-to-mysql.cjs path/to/custom.db`.
 
 Optional demo accounts (disabled in production unless `ALLOW_SETUP=true`):

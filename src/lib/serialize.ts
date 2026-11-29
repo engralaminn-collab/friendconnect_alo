@@ -11,7 +11,7 @@ export interface PublicUser {
   lastSeen: string | null
 }
 
-export async function serializeUser(userId: string, viewerId?: string): Promise<PublicUser | null> {
+export async function serializeUser(userId: string, _viewerId?: string): Promise<PublicUser | null> {
   const u = await db.user.findUnique({
     where: { id: userId },
     include: { profile: true },

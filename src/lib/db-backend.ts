@@ -41,12 +41,12 @@ function describe(url: string, engine: string | undefined): BackendInfo {
     return isMysql
       ? {
           kind: 'prisma-mysql',
-          description: 'Prisma Client with the MariaDB driver adapter',
+          description: 'Prisma 6 Client (MySQL)',
           usesFallbackRuntime: false,
         }
       : {
           kind: 'prisma-sqlite',
-          description: 'Prisma Client with the better-sqlite3 driver adapter',
+          description: 'Prisma 6 Client (SQLite)',
           usesFallbackRuntime: false,
         }
   }
@@ -108,9 +108,11 @@ export function selectBackend(): { client: unknown; info: BackendInfo } {
     client = runtime.prisma
   } else {
     try {
-      // db-runtime.js builds the Prisma client with the right driver adapter for
-      // the URL, and throws a descriptive error when the client is not generated.
+      // db-runtime.js constructs the single-major Prisma 6 client. Calling
+      // ensureInitialized() eagerly forces validation inside this try/catch
+      // instead of hiding errors behind a lazy proxy.
       const runtime = require('./db-runtime.js')
+      runtime.ensureInitialized?.()
       client = runtime.prisma
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

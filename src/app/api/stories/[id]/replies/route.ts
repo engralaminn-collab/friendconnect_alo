@@ -3,37 +3,36 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
+import { canReadStory, isBlockedBetween } from '@/lib/authz'
 
-// GET replies for a story (story owner + repliers can see)
+// GET replies for a story (story owner + accepted, unblocked friends on live/highlight stories)
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const me = await getSessionUser()
     if (!me) return errorJson('Unauthorized', 401)
     const { id } = await params
     const story = await db.story.findUnique({ where: { id } })
-    if (!story) return errorJson('Story not found', 404)
-    // only story owner or friends can view replies
-    if (story.userId !== me.id) {
-      const fr = await db.friendship.findFirst({
-        where: { status: 'ACCEPTED', OR: [{ requesterId: me.id, receiverId: story.userId }, { requesterId: story.userId, receiverId: me.id }] },
-      })
-      if (!fr) return errorJson('Forbidden', 403)
+    if (!story || !(await canReadStory(me.id, story))) {
+      return errorJson('Story not found', 404)
     }
     const replies = await db.storyReply.findMany({
       where: { storyId: id },
       orderBy: { createdAt: 'asc' },
       include: { user: { include: { profile: true } } },
     })
-    return json({
-      replies: replies.map((r) => ({
+    const visible: any[] = []
+    for (const r of replies) {
+      if (r.userId !== me.id && (await isBlockedBetween(db, me.id, r.userId))) continue
+      visible.push({
         id: r.id,
         userId: r.userId,
         userName: r.user.name,
         userPhoto: r.user.profile?.photoUrl ?? null,
         content: r.content,
         createdAt: r.createdAt.toISOString(),
-      })),
-    })
+      })
+    }
+    return json({ replies: visible })
   } catch (error) {
     return handleRouteError(error, '/api/stories/[id]/replies')
   }
@@ -46,15 +45,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!me) return errorJson('Unauthorized', 401)
     const { id } = await params
     const story = await db.story.findUnique({ where: { id } })
-    if (!story) return errorJson('Story not found', 404)
-    // must be a friend to reply
-    if (story.userId !== me.id) {
-      const fr = await db.friendship.findFirst({
-        where: { status: 'ACCEPTED', OR: [{ requesterId: me.id, receiverId: story.userId }, { requesterId: story.userId, receiverId: me.id }] },
-      })
-      if (!fr) return errorJson('Forbidden', 403)
+    if (!story || !(await canReadStory(me.id, story))) {
+      return errorJson('Story not found', 404)
     }
-    const body = await req.json()
+    const body = await req.json().catch(() => ({}))
     const content = String(body.content || '').trim().slice(0, 500)
     if (!content) return errorJson('Reply cannot be empty', 400)
     const reply = await db.storyReply.create({

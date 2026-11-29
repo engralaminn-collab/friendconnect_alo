@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
-import { db } from '@/lib/db'
+import { canSendMessage } from '@/lib/authz'
 
 export async function GET(req: NextRequest) {
   const me = await getSessionUser()
@@ -14,10 +14,10 @@ export async function GET(req: NextRequest) {
   // authenticated users must not mint tokens for arbitrary LiveKit rooms.
   const conversationId = room.startsWith('fc-') ? room.slice(3) : ''
   if (!conversationId || conversationId.length > 191) return errorJson('Invalid room', 400)
-  const membership = await db.conversationMember.findUnique({
-    where: { conversationId_userId: { conversationId, userId: me.id } },
-  }).catch(() => null)
-  if (!membership) return errorJson('Not a conversation member', 403)
+  const access = await canSendMessage(me.id, { conversationId }).catch(() => ({ allowed: false, reason: 'error' }))
+  if (!access.allowed) {
+    return errorJson(access.reason === 'blocked' ? 'Call not permitted in this conversation' : 'Not a conversation member', 403)
+  }
 
   const wsUrl = process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL
   const apiKey = process.env.LIVEKIT_API_KEY

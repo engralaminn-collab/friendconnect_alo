@@ -16,12 +16,16 @@ export const metadata: Metadata = {
   authors: [{ name: "FriendConnect" }],
   manifest: "/manifest.json",
   applicationName: "FriendConnect",
-  appleWebApp: { capable: true, title: "FriendConnect", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "FriendConnect", statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false },
   icons: {
-    icon: [{ url: "/friendconnect-icon.svg", type: "image/svg+xml" }],
-    apple: [{ url: "/friendconnect-icon.svg" }],
-    shortcut: ["/friendconnect-icon.svg"],
+    icon: [
+      { url: "/friendconnect-icon.svg", type: "image/svg+xml" },
+      { url: "/friendconnect-icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/friendconnect-icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/friendconnect-icon-192.png", sizes: "192x192", type: "image/png" }],
+    shortcut: ["/friendconnect-icon-192.png"],
   },
 }
 

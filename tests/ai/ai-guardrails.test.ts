@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiChat, AIProviderError, AIInputRejectedError } from '../../src/lib/ai'
+import { aiChat, AIInputRejectedError } from '../../src/lib/ai'
 
 const providerEnvKeys = [
   'OLLAMA_URL', 'OLLAMA_MODEL', 'LITELLM_URL', 'LITELLM_API_KEY', 'LITELLM_MODEL',

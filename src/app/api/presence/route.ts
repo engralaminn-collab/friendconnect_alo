@@ -31,17 +31,24 @@ export async function GET(req: Request) {
   })
   const profiles = await db.profile.findMany({
     where: { userId: { in: authorizedIds } },
-    select: { userId: true, profileVisibility: true },
+    select: { userId: true, profileVisibility: true, lastSeen: true },
   })
-  const visibility = new Map(profiles.map((p: any) => [p.userId, p.profileVisibility]))
+  const profileByUser = new Map<string, { profileVisibility?: string | null; lastSeen?: Date | null }>(
+    profiles.map((p: any) => [p.userId, p]),
+  )
   const now = Date.now()
   const presence: Record<string, { online: boolean; lastSeenAt: string; status: string }> = {}
   for (const user of users) {
     const isSelf = user.id === me.id
-    if (!isSelf && visibility.get(user.id) === "PRIVATE") continue
+    const prof = profileByUser.get(user.id)
+    if (!isSelf && prof?.profileVisibility === "PRIVATE") continue
+    const userTs = user.lastSeenAt ? new Date(user.lastSeenAt).getTime() : 0
+    const profTs = prof?.lastSeen ? new Date(prof.lastSeen).getTime() : 0
+    const latestTs = Math.max(userTs, profTs)
+    const latestDate = latestTs > 0 ? new Date(latestTs) : user.lastSeenAt
     presence[user.id] = {
-      online: now - user.lastSeenAt.getTime() < 60_000,
-      lastSeenAt: user.lastSeenAt.toISOString(),
+      online: latestTs > 0 && now - latestTs < 60_000,
+      lastSeenAt: latestDate.toISOString(),
       status: user.status,
     }
   }

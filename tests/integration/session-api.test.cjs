@@ -181,7 +181,12 @@ test('NextAuth login, private upload/download, session revocation, socket discon
   assert.equal(tokenResponse.status, 200)
   assert.match(tokenResponse.headers.get('cache-control') || '', /no-store/)
   const { token } = await tokenResponse.json()
-  assert.match(token, /^[a-f0-9]{64}$/)
+  assert.match(token, /^fcws\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, 'token must be a short-lived signed WS token, not the raw session cookie')
+  // A leaked WS token must NOT work as an HTTP session cookie
+  const replayAsCookie = await fetch(`${base}/api/me`, { headers: { cookie: `fc_session=${token}` } })
+  assert.equal(replayAsCookie.status, 401, 'WS token must not authenticate REST API endpoints')
+  const replayAuthMe = await fetch(`${base}/api/auth/me`, { headers: { cookie: `fc_session=${token}` } })
+  assert.equal((await replayAuthMe.json()).user, null, 'WS token must resolve to unauthenticated on /api/auth/me')
 
   const image = await sharp({ create: { width: 3, height: 2, channels: 4, background: '#ff00ff' } }).png().toBuffer()
   const upload = async (jar, name, type, bytes) => {

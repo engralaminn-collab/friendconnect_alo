@@ -116,7 +116,7 @@ export async function uploadFile(file: File, onProgress?: (pct: number) => void)
           const fileData = body.file || body
           resolve({ url: fileData.url, filename: fileData.filename || fileData.name || file.name, mimeType: fileData.mimeType, size: fileData.size })
         } else reject(new Error(body?.error || `HTTP ${xhr.status}`))
-      } catch (e) { reject(new Error("Invalid response")) }
+      } catch { reject(new Error("Invalid response")) }
     })
     xhr.addEventListener("error", () => reject(new Error("Upload failed")))
     xhr.open("POST", "/api/files/upload")

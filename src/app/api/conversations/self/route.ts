@@ -4,7 +4,7 @@ import { errorJson, json } from "@/lib/serialize"
 import { db } from "@/lib/db"
 
 // Create or get the "self" conversation (chat with yourself)
-export async function POST(req: NextRequest) {
+export async function POST(_req: NextRequest) {
   const me = await getSessionUser()
   if (!me) return errorJson("Unauthorized", 401)
 

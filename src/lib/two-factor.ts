@@ -1,35 +1,73 @@
 /**
  * 2FA helpers shared by setup / verify / login / disable / recovery.
  *
- * Finding #6 fixed here:
- *  - `/api/2fa/setup` returned the TOTP secret *and* sent it to
- *    `api.qrserver.com` in a URL, handing the shared secret — the second factor
- *    itself — to a third party. The secret is now returned only as a local
- *    `otpauth://` URI the client renders itself; nothing leaves the server.
- *  - `/api/2fa/disable` needed only the password, so anyone holding a session
- *    could remove the factor. It now requires the password *and* a current TOTP
- *    code, or a backup code.
- *  - An unverified secret was persisted and survived a failed setup, leaving the
- *    account in a state where login would demand a code from a secret the user
- *    never confirmed. Setup writes to `twoFactorSecret` (unconfirmed) and only
- *    `/verify` promotes it to `twoFactorConfirmedSecret`.
- *  - Backup codes were stored as `hashPassword(code + userId)` joined by commas
- *    and never checked at login. They are now SHA-256 digests, one per line, and
- *    each is deleted on use.
+ * Includes:
+ *  - local otpauth:// setup (never sends TOTP secret to third-party QR services),
+ *  - atomic single-use backup-code consumption via conditional UPDATE,
+ *  - replay-proof single-use TOTP window claiming,
+ *  - time-bounded 2FA lockout (15-minute cooldown) with automatic expiry and
+ *    explicit reset on successful verification or password reset so accounts
+ *    can never be permanently locked out.
  */
 
 import { randomBytes } from 'crypto'
 import { db } from '@/lib/db'
 import { matchTotpCounter } from '@/lib/totp'
-import { rateLimit } from '@/lib/cache'
+import { getCache, rateLimit } from '@/lib/cache'
 import { generateBackupCodes, digestBackupCode, normalizeBackupCode } from '@/lib/one-time-code'
 
 /** Number of backup codes issued at enrolment. */
 export const BACKUP_CODE_COUNT = 10
-/** Failed login challenges before the code is refused until re-auth. */
+/** Failed 2FA login challenges allowed per lockout window. */
 export const MAX_TOTP_ATTEMPTS = 5
+/** Cooldown duration (seconds) after hitting MAX_TOTP_ATTEMPTS. */
+export const TWO_FACTOR_LOCKOUT_SECONDS = 15 * 60
 
 export { generateBackupCodes, digestBackupCode, normalizeBackupCode }
+
+function twoFactorAttemptKey(userId: string): string {
+  return `2fa-attempts:${userId}`
+}
+
+/**
+ * True when the user has exhausted their 2FA attempts within the current
+ * time-bounded cooldown window. Once the window expires, lockout lifts
+ * automatically (never permanent).
+ */
+export async function isTwoFactorLocked(userId: string): Promise<boolean> {
+  const attempts = (await getCache().get<number>(twoFactorAttemptKey(userId))) ?? 0
+  return attempts >= MAX_TOTP_ATTEMPTS
+}
+
+/** Record a failed 2FA attempt in the time-bounded lockout window and mirror to DB. */
+export async function recordTwoFactorFailure(
+  userId: string,
+  windowSeconds: number = TWO_FACTOR_LOCKOUT_SECONDS,
+): Promise<{ attempts: number; locked: boolean }> {
+  const attempts = await getCache().incr(twoFactorAttemptKey(userId), windowSeconds)
+  try {
+    await db.user.update({
+      where: { id: userId },
+      data: { twoFactorAttempts: attempts },
+    })
+  } catch {
+    // Cache counter is authoritative for the time-bounded lockout window
+  }
+  return { attempts, locked: attempts >= MAX_TOTP_ATTEMPTS }
+}
+
+/** Reset 2FA failure counter on successful verification or password reset recovery. */
+export async function clearTwoFactorAttempts(userId: string): Promise<void> {
+  await getCache().del(twoFactorAttemptKey(userId))
+  try {
+    await db.user.update({
+      where: { id: userId },
+      data: { twoFactorAttempts: 0 },
+    })
+  } catch {
+    // Best-effort DB mirror reset
+  }
+}
 
 /** Serialise freshly generated codes to the storage format. */
 export function serializeBackupCodes(codes: string[]): string {
@@ -45,16 +83,8 @@ export function parseStoredCodes(stored: string | null | undefined): string[] {
 }
 
 /**
- * Check a backup code and, on success, persist the removal of that code.
- *
- * Audit finding 14: this was read-then-write — `parseStoredCodes()` → filter →
- * `update()` — so two concurrent logins presenting the same backup code could
- * both pass the `includes()` check before either write landed, and the code was
- * replayable. The counter update was a second round trip on top of that.
- *
- * It is now a single conditional UPDATE: the row only changes if the stored list
- * still contains this exact digest. The database decides the winner, so a
- * concurrent replay finds zero rows affected and fails.
+ * Check a backup code and, on success, persist the removal of that code using
+ * an atomic compare-and-swap UPDATE.
  */
 export async function consumeBackupCode(userId: string, stored: string | null, code: string): Promise<boolean> {
   const digest = digestBackupCode(code)
@@ -63,8 +93,6 @@ export async function consumeBackupCode(userId: string, stored: string | null, c
 
   const remaining = codes.filter((entry) => entry !== digest)
   const updated = await db.user.updateMany({
-    // `twoFactorBackup` is the value we read; requiring it to be unchanged makes
-    // the write a compare-and-swap rather than a blind overwrite.
     where: { id: userId, twoFactorBackup: stored },
     data: {
       twoFactorBackup: remaining.length ? remaining.join('\n') : null,
@@ -73,29 +101,12 @@ export async function consumeBackupCode(userId: string, stored: string | null, c
   })
 
   if (!updated || updated.count === 0) {
-    // Someone else consumed a code between our read and this write. Do not retry
-    // with the stale list: the caller must re-read the user and try again, which
-    // is what a second login attempt does.
     return false
   }
   return true
 }
 
-/**
- * Verify the second factor for a user: a current TOTP code against the
- * confirmed secret, or an unused backup code.
- */
-/**
- * Accept a TOTP code once per time step.
- *
- * Before this, a valid code stayed valid for its whole ±1-step window and could be
- * replayed by anyone who observed it (shoulder-surfing, a logged request). The
- * matched counter is claimed in the shared cache for longer than the window, so a
- * second presentation is refused.
- *
- * Residual: without Redis the claim lives in process memory, so a multi-instance
- * deployment needs Redis for the guarantee to hold across instances.
- */
+/** Accept a TOTP code once per time step. */
 export async function verifyTotpOnce(userId: string, code: string, secret: string): Promise<boolean> {
   const counter = matchTotpCounter(code, secret, 1)
   if (counter === null) return false
@@ -103,6 +114,7 @@ export async function verifyTotpOnce(userId: string, code: string, secret: strin
   return claim.allowed
 }
 
+/** Verify the second factor: a current TOTP code or an unused backup code. */
 export async function verifySecondFactor(
   user: { id: string; twoFactorConfirmedSecret?: string | null; twoFactorSecret?: string | null; twoFactorBackup?: string | null },
   code: string,

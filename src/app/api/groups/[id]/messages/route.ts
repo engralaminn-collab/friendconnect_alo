@@ -33,9 +33,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       include: { sender: { include: { profile: true } } },
     })
     const visible = filterMessagesVisibleToUser<any>(messages, me.id)
-      // Not-yet-due scheduled messages belong to the sender's "scheduled" list
-      // only; the recipient must not see them before delivery.
-      .filter((m) => !m.scheduledFor || new Date(m.scheduledFor) <= now)
+      // Exclude cancelled and not-yet-due scheduled messages from thread reads
+      .filter((m) => m.status !== 'CANCELLED' && (!m.scheduledFor || new Date(m.scheduledFor) <= now))
       .reverse()
     return json({
       messages: visible.map((m) => ({

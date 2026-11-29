@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { JARA_ID } from '@/lib/jara'
 
 // GET /api/jara/group/consent?groupId=xxx — check consent
@@ -11,8 +11,8 @@ export async function GET(req: NextRequest) {
   const groupId = req.nextUrl.searchParams.get('groupId')
   if (!groupId) return errorJson('groupId required', 400)
 
-  const consent = await (db as any).jaraGroupConsent.findUnique({ where: { groupId } }).catch(() => null)
-  const jaraMember = await (db as any).groupMember.findUnique({ where: { groupId_userId: { groupId, userId: JARA_ID } } }).catch(() => null)
+  const consent = await typedDb.jaraGroupConsent.findUnique({ where: { groupId } }).catch(() => null)
+  const jaraMember = await typedDb.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: JARA_ID } } }).catch(() => null)
 
   return json({ consent: consent || { groupId, enabled: false, listenEnabled: false }, isMember: !!jaraMember })
 }
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
 
   if (!groupId) return errorJson('groupId required', 400)
 
-  const membership = await (db as any).groupMember.findUnique({
+  const membership = await typedDb.groupMember.findUnique({
     where: { groupId_userId: { groupId, userId: me.id } },
   }).catch(() => null)
   if (!membership) return errorJson('Not a member', 403)
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     return errorJson('Only group admins can manage Jara', 403)
   }
 
-  const consent = await (db as any).jaraGroupConsent.upsert({
+  const consent = await typedDb.jaraGroupConsent.upsert({
     where: { groupId },
     update: {
       enabled,
@@ -58,15 +58,15 @@ export async function POST(req: NextRequest) {
 
   // Also add/remove Jara as group member
   if (enabled) {
-    const exists = await (db as any).groupMember.findUnique({ where: { groupId_userId: { groupId, userId: JARA_ID } } }).catch(() => null)
+    const exists = await typedDb.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: JARA_ID } } }).catch(() => null)
     if (!exists) {
-      await (db as any).groupMember.create({ data: { groupId, userId: JARA_ID, role: 'member' } })
+      await typedDb.groupMember.create({ data: { groupId, userId: JARA_ID, role: 'member' } })
     }
   } else {
-    await (db as any).groupMember.deleteMany({ where: { groupId, userId: JARA_ID } }).catch(() => null)
+    await typedDb.groupMember.deleteMany({ where: { groupId, userId: JARA_ID } }).catch(() => null)
   }
 
-  await (db as any).jaraAuditLog.create({
+  await typedDb.jaraAuditLog.create({
     data: {
       action: enabled ? 'group_enable' : 'group_disable',
       actorId: me.id,

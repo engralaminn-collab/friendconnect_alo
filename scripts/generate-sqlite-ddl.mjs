@@ -162,18 +162,22 @@ function buildDdl(models, order) {
     // Foreign keys come from the owning side of each relation.
     for (const field of Object.values(model.fields)) {
       if (SCALARS.has(field.type)) continue
-      const join = field.attrs.match(
-        /@relation\(\s*(?:"[^"]*"\s*,\s*)?(?:fields:\s*\[([^\]]+)\]\s*,\s*references:\s*\[([^\]]+)\][^)]*)?(?:onDelete:\s*(\w+))?/,
-      )
-      if (!join || !join[1]) continue
-      const localCol = join[1].split(',')[0].trim()
+      const relMatch = field.attrs.match(/@relation\(([^)]*)\)/)
+      if (!relMatch) continue
+      const relBody = relMatch[1]
+      const fieldsMatch = relBody.match(/fields:\s*\[([^\]]+)\]/)
+      const refsMatch = relBody.match(/references:\s*\[([^\]]+)\]/)
+      if (!fieldsMatch || !refsMatch) continue
+      const localCol = fieldsMatch[1].split(',')[0].trim()
+      const targetCol = refsMatch[1].split(',')[0].trim()
       const target = models[field.type]
       if (!target) continue
-      const onDelete = join[3] ?? 'Cascade'
+      const onDeleteMatch = relBody.match(/onDelete:\s*(\w+)/)
+      const onDelete = onDeleteMatch ? onDeleteMatch[1] : 'Cascade'
       const action = { Cascade: 'CASCADE', SetNull: 'SET NULL', Restrict: 'RESTRICT', NoAction: 'NO ACTION' }[onDelete]
       if (!action) continue
       constraints.push(
-        `FOREIGN KEY (${localCol}) REFERENCES "${target.table}"(${join[2].split(',')[0].trim()}) ON DELETE ${action}`,
+        `FOREIGN KEY (${localCol}) REFERENCES "${target.table}"(${targetCol}) ON DELETE ${action}`,
       )
     }
 

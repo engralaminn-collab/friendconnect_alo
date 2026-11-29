@@ -4,8 +4,9 @@ import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { filterMessagesVisibleToUser } from '@/lib/ai-input'
 import { handleRouteError } from '@/lib/api-errors'
+import { isBlockedBetween } from '@/lib/authz'
 
-// GET /api/messages/export?userId=ID — export a 1:1 conversation as JSON (downloadable)
+// GET /api/messages/export?userId=ID — export a 1:1 or group conversation as JSON/TXT
 export async function GET(req: NextRequest) {
   try {
     const me = await getSessionUser()
@@ -28,10 +29,7 @@ export async function GET(req: NextRequest) {
         include: { sender: { select: { name: true } } },
       })
     } else if (userId) {
-      const blocked = await db.friendship.findFirst({
-        where: { status: 'BLOCKED', OR: [{ requesterId: me.id, receiverId: userId }, { requesterId: userId, receiverId: me.id }] },
-      })
-      if (blocked) return errorJson('Cannot export', 403)
+      if (await isBlockedBetween(db, me.id, userId)) return errorJson('Cannot export', 403)
       const peer = await db.user.findUnique({ where: { id: userId }, select: { name: true } })
       peerName = peer?.name || 'User'
       messages = await db.message.findMany({
@@ -43,10 +41,16 @@ export async function GET(req: NextRequest) {
       return errorJson('userId or groupId required', 400)
     }
 
-    // filter out scheduled + deleted-for-everyone
+    // filter out scheduled, cancelled, expired, and deleted messages
     const now = new Date()
     const exportable = filterMessagesVisibleToUser<any>(messages, me.id)
-      .filter((m) => (!m.scheduledFor || m.scheduledFor <= now) && m.deletedFor !== 'everyone')
+      .filter(
+        (m) =>
+          m.status !== 'CANCELLED' &&
+          (!m.scheduledFor || new Date(m.scheduledFor) <= now) &&
+          (!m.expiresAt || new Date(m.expiresAt) > now) &&
+          m.deletedFor !== 'everyone',
+      )
 
     if (format === 'txt') {
       const lines = exportable.map((m) => {
@@ -58,8 +62,9 @@ export async function GET(req: NextRequest) {
       const txt = `FriendConnect Chat Export\n${peerName}\n${exportable.length} messages\n\n${lines.join('\n')}`
       return new Response(txt, {
         headers: {
-          'content-type': 'text/plain',
+          'content-type': 'text/plain; charset=utf-8',
           'content-disposition': `attachment; filename="${peerName.replace(/[^a-z0-9]/gi, '_')}_chat.txt"`,
+          'cache-control': 'private, no-store',
         },
       })
     }

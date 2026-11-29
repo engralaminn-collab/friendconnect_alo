@@ -23,9 +23,14 @@
 import { db } from '@/lib/db'
 import {
   setStoreProvider,
+  extractInternalFileUrl as coreExtractInternalFileUrl,
   grantFileAccess as coreGrantFileAccess,
   revokeFileAccess as coreRevokeFileAccess,
   revokeMessageGrants as coreRevokeMessageGrants,
+  revokeGrantsBetweenUsers as coreRevokeGrantsBetweenUsers,
+  revokeGroupMemberGrants as coreRevokeGroupMemberGrants,
+  revokeProfilePublicGrants as coreRevokeProfilePublicGrants,
+  revokeStoryGrants as coreRevokeStoryGrants,
   grantMessageFileAccess as coreGrantMessageFileAccess,
   grantStoryFileAccess as coreGrantStoryFileAccess,
   grantGroupFileAccess as coreGrantGroupFileAccess,
@@ -86,6 +91,46 @@ export async function revokeMessageGrants(
   store: Store = db,
 ): Promise<void> {
   await coreRevokeMessageGrants(message, store)
+}
+
+export function extractInternalFileUrl(raw: unknown): string | null {
+  return coreExtractInternalFileUrl(raw)
+}
+
+/** Revoke grants between two users on each other's owned files. */
+export async function revokeGrantsBetweenUsers(
+  userA: string,
+  userB: string,
+  options: { includeMessages?: boolean } = {},
+  store: Store = db,
+): Promise<void> {
+  await coreRevokeGrantsBetweenUsers(userA, userB, options, store)
+}
+
+/** Revoke `group_member` grants for a user removed from or leaving a group. */
+export async function revokeGroupMemberGrants(
+  groupId: string,
+  userId: string,
+  store: Store = db,
+): Promise<void> {
+  await coreRevokeGroupMemberGrants(groupId, userId, store)
+}
+
+/** Revoke cached `profile_public` grants on a user's profile photo / avatar URLs. */
+export async function revokeProfilePublicGrants(
+  userId: string,
+  store: Store = db,
+  extraUrls: string[] = [],
+): Promise<void> {
+  await coreRevokeProfilePublicGrants(userId, store, extraUrls)
+}
+
+/** Revoke `story_viewer` grants for a deleted or expired story. */
+export async function revokeStoryGrants(
+  story: { id?: string; userId: string; content?: string | null; mediaUrl?: string | null },
+  store: Store = db,
+): Promise<void> {
+  await coreRevokeStoryGrants(story, store)
 }
 
 /** Grant access for every participant of a message that carries an attachment. */

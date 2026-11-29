@@ -1,4 +1,4 @@
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { getSessionUser, type CurrentUser } from '@/lib/session'
 import { JARA_DEFAULT_CONFIG } from '@/lib/jara'
 
@@ -6,78 +6,65 @@ export type JaraActor = Pick<CurrentUser, 'id' | 'role' | 'name' | 'username'>
 
 // === OWNER-ONLY AUTHORIZATION ===
 
-// NEW: isJaraSystemActorId — checks if user is the permanent Jara AI system actor
-// This is for identification only, NOT for authorization bypass
+// isJaraSystemActorId — checks if user is the permanent Jara AI system actor.
+// For identification only, NEVER for authorization bypass.
 export function isJaraSystemActorId(user: { id?: string | null } | null | undefined): boolean {
   const id = String(user?.id || '')
   return id === 'jara-ai-system-001'
 }
 
-// NEW: isJaraSystemActorRole — checks if user has jara role
-// This is separate from the permanent ID check
+// isJaraSystemActorRole — checks if user has jara role.
 export function isJaraSystemActorRole(user: { role?: string | null } | null | undefined): boolean {
   const role = String(user?.role || '').toLowerCase()
   return role === 'jara'
 }
 
-// DEPRECATED: isJaraSystemActor — combined check.
-// ⚠️ MUST NOT be used for authorization decisions that bypass Owner-only controls.
-// Use the separate isJaraSystemActorId() and isJaraSystemActorRole() checks instead.
-// The combined function exists for backward compatibility only.
+// Combined check for identifying Jara system actors (to DENY privileged ops).
 export function isJaraSystemActor(user: { id?: string | null; role?: string | null } | null | undefined): boolean {
-  const id = String(user?.id || '')
-  const role = String(user?.role || '').toLowerCase()
-  return id === 'jara-ai-system-001' || role === 'jara'
+  return isJaraSystemActorId(user) || isJaraSystemActorRole(user)
 }
 
-// NEW: isOwner — checks if the user is the authenticated Owner Account
+// isOwner — verifies whether the authenticated user is the configured Owner /
+// Super Admin account. Never trusts `role === 'jara'` or unconfigured placeholders.
 export function isOwner(user: { id?: string | null; role?: string | null } | null | undefined): boolean {
-  if (!user) return false
-  // The Owner Account ID — should be configured by Owner in production
-  const OWNER_ACCOUNT_ID = 'owner-account-001'
-  const id = String(user?.id || '')
-  return id === OWNER_ACCOUNT_ID
+  if (!user || isJaraSystemActor(user)) return false
+  const configuredOwnerId = (process.env.JARA_OWNER_ACCOUNT_ID || '').trim()
+  const id = String(user.id || '').trim()
+  if (configuredOwnerId && id === configuredOwnerId) return true
+  const role = String(user.role || '').toLowerCase()
+  return role === 'owner' || role === 'superadmin' || role === 'admin'
 }
 
-// NEW: canPerformOwnerOnlyOperation — authorization for Owner-only operations
-// Only the Owner can perform these operations.
-// Jara system actors can perform AI communication actions but NOT protected identity changes.
+// canPerformOwnerOnlyOperation — strictly Owner-only.
+// Jara system actors MUST NEVER pass Owner-only authorization.
 export function canPerformOwnerOnlyOperation(user: { id?: string | null; role?: string | null } | null | undefined): boolean {
-  if (!user) return false
-  // Owner can always perform Owner-only operations
-  if (isOwner(user)) return true
-  // Jara system actors can perform AI communication actions only
-  const isJara = isJaraSystemActorId(user) || isJaraSystemActorRole(user)
-  if (isJara) {
-    // Jara system actors can perform AI communication actions only
-    return true // AI communication actions only — protected identity changes enforced at API level
-  }
-  return false
+  return isOwner(user)
 }
 
-// NEW: canChangeProtectedIdentity — only the Owner can change canonical face, voice, personality
+// canChangeProtectedIdentity — only the verified Owner can change canonical face, voice, personality.
 export function canChangeProtectedIdentity(user: { id?: string | null; role?: string | null } | null | undefined): boolean {
   return isOwner(user)
 }
 
-// NEW: canPerformDelegatedSuperAdminOperation — delegated Super Admin operations
+// canPerformDelegatedSuperAdminOperation — delegated Super Admin operations require
+// either Owner identity OR an explicit allowlist matching the requested operation.
 export function canPerformDelegatedSuperAdminOperation(
   user: { id?: string | null; role?: string | null },
-  delegation: { allowed: boolean; operations: string[] }
+  delegation: { allowed: boolean; operations: string[]; requestedOperation?: string }
 ): boolean {
   if (!user) return false
-  if (isOwner(user)) return true // Owner can do everything
-  if (isJaraSystemActorId(user) || isJaraSystemActorRole(user)) {
-    // Jara system actors can only perform explicitly permitted operations
-    return delegation?.allowed === true && delegation?.operations?.length > 0
+  if (isOwner(user)) return true
+  if (isJaraSystemActor(user)) return false
+  if (delegation?.allowed !== true || !Array.isArray(delegation.operations) || delegation.operations.length === 0) {
+    return false
   }
-  // Regular users need explicit delegation
-  return false
+  if (delegation.requestedOperation) {
+    return delegation.operations.includes(delegation.requestedOperation)
+  }
+  return true
 }
 
-
-
-// NEW: applyJaraConfigPatch — direct Super Admin config apply (not via chat flow, for emergency)
+// applyJaraConfigPatch — atomic versioned Super Admin config apply
 export async function applyJaraConfigPatch(args: {
   actor: { id: string; role?: string | null }
   patch: Record<string, any>
@@ -85,66 +72,69 @@ export async function applyJaraConfigPatch(args: {
   source?: string
   req?: Request
 }) {
+  if (!isOwner(args.actor)) {
+    throw Object.assign(new Error('FORBIDDEN'), { status: 403 })
+  }
   const { hashConfig, JARA_DEFAULT_CONFIG } = await import('@/lib/jara')
   const live = await getLiveJaraConfig()
   const current: any = { ...JARA_DEFAULT_CONFIG, ...live }
   const proposed: any = { ...current, ...args.patch }
-  // normalize JSON-ish fields
   for (const k of ['colors', 'animation', 'clothing']) {
     if (proposed[k] && typeof proposed[k] !== 'string') proposed[k] = JSON.stringify(proposed[k])
   }
-  const nextVersion = Number(current.version || 0) + 1
-  proposed.version = nextVersion
-  proposed.isLive = true
-  proposed.createdBy = args.actor.id
-  proposed.updatedAt = new Date()
+
   const hashable: any = { ...proposed }
   delete hashable.id; delete hashable.createdAt; delete hashable.updatedAt; delete hashable.createdBy; delete hashable.isLive
-  const configHash = hashConfig(hashable)
-  // deactivate old live configs
-  await (db as any).jaraConfig.updateMany({ where: { isLive: true }, data: { isLive: false } }).catch(() => {})
-  let saved: any
-  const existingVersion = await (db as any).jaraConfig.findUnique({ where: { version: nextVersion } }).catch(() => null)
-  const data: any = {
-    version: nextVersion,
-    displayName: proposed.displayName || 'Jara AI',
-    aiDisclosure: proposed.aiDisclosure || 'I am Jara AI, a digital human assistant. I am not a real human.',
-    isEnabled: proposed.isEnabled ?? true,
-    face: proposed.face || 'friendly',
-    avatar: proposed.avatar || 'default',
-    avatarUrl: proposed.avatarUrl || null,
-    background: proposed.background || 'gradient-emerald',
-    backgroundUrl: proposed.backgroundUrl || null,
-    theme: proposed.theme || 'light',
-    colors: proposed.colors || null,
-    animation: proposed.animation || null,
-    clothing: proposed.clothing || null,
-    defaultAppearanceProfileId: proposed.defaultAppearanceProfileId || null,
-    voiceModel: proposed.voiceModel || 'default',
-    voiceLanguage: proposed.voiceLanguage || 'bn',
-    voiceAccent: proposed.voiceAccent || null,
-    speakingSpeed: Number(proposed.speakingSpeed) || 1.0,
-    pitch: Number(proposed.pitch) || 1.0,
-    personality: proposed.personality || 'friendly',
-    responseLength: proposed.responseLength || 'medium',
-    communicationStyle: proposed.communicationStyle || 'conversational',
-    llmProvider: proposed.llmProvider || 'ollama',
-    llmModel: proposed.llmModel || 'llama3.2',
-    sttModel: proposed.sttModel || 'whisper',
-    ttsModel: proposed.ttsModel || 'default',
-    memoryEnabled: proposed.memoryEnabled ?? true,
-    smsEnabled: proposed.smsEnabled ?? false,
-    callsEnabled: proposed.callsEnabled ?? true,
-    meetingsEnabled: proposed.meetingsEnabled ?? false,
-    allowGroupListening: proposed.allowGroupListening ?? false,
-    humanHandoffEnabled: proposed.humanHandoffEnabled ?? true,
-    recordingConsentRequired: proposed.recordingConsentRequired ?? true,
-    approvedKnowledgeMode: proposed.approvedKnowledgeMode || 'open',
-    isLive: true,
-    createdBy: args.actor.id,
-  }
-  if (existingVersion) saved = await (db as any).jaraConfig.update({ where: { version: nextVersion }, data })
-  else saved = await (db as any).jaraConfig.create({ data })
+
+  const { saved, nextVersion, configHash } = await typedDb.$transaction(async (tx) => {
+    const latest = await tx.jaraConfig.findFirst({ orderBy: { version: 'desc' } })
+    const ver = Number(latest?.version ?? current.version ?? 0) + 1
+    hashable.version = ver
+    const cfgHash = hashConfig(hashable)
+
+    await tx.jaraConfig.updateMany({ where: { isLive: true }, data: { isLive: false } })
+    const data: any = {
+      version: ver,
+      displayName: proposed.displayName || 'Jara AI',
+      aiDisclosure: proposed.aiDisclosure || 'I am Jara AI, a digital human assistant. I am not a real human.',
+      isEnabled: proposed.isEnabled ?? true,
+      face: proposed.face || 'friendly',
+      avatar: proposed.avatar || 'default',
+      avatarUrl: proposed.avatarUrl || null,
+      background: proposed.background || 'gradient-emerald',
+      backgroundUrl: proposed.backgroundUrl || null,
+      theme: proposed.theme || 'light',
+      colors: proposed.colors || null,
+      animation: proposed.animation || null,
+      clothing: proposed.clothing || null,
+      defaultAppearanceProfileId: proposed.defaultAppearanceProfileId || null,
+      voiceModel: proposed.voiceModel || 'default',
+      voiceLanguage: proposed.voiceLanguage || 'bn',
+      voiceAccent: proposed.voiceAccent || null,
+      speakingSpeed: Number(proposed.speakingSpeed) || 1.0,
+      pitch: Number(proposed.pitch) || 1.0,
+      personality: proposed.personality || 'friendly',
+      responseLength: proposed.responseLength || 'medium',
+      communicationStyle: proposed.communicationStyle || 'conversational',
+      llmProvider: proposed.llmProvider || 'ollama',
+      llmModel: proposed.llmModel || 'llama3.2',
+      sttModel: proposed.sttModel || 'whisper',
+      ttsModel: proposed.ttsModel || 'default',
+      memoryEnabled: proposed.memoryEnabled ?? true,
+      smsEnabled: proposed.smsEnabled ?? false,
+      callsEnabled: proposed.callsEnabled ?? true,
+      meetingsEnabled: proposed.meetingsEnabled ?? false,
+      allowGroupListening: proposed.allowGroupListening ?? false,
+      humanHandoffEnabled: proposed.humanHandoffEnabled ?? true,
+      recordingConsentRequired: proposed.recordingConsentRequired ?? true,
+      approvedKnowledgeMode: proposed.approvedKnowledgeMode || 'open',
+      isLive: true,
+      createdBy: args.actor.id,
+    }
+    const created = await tx.jaraConfig.create({ data })
+    return { saved: created, nextVersion: ver, configHash: cfgHash }
+  })
+
   const meta = args.req ? requestMeta(args.req) : { ip: null, userAgent: null, requestId: null }
   await writeJaraAudit({
     action: 'config_change',
@@ -178,8 +168,8 @@ export async function requireSuperAdmin(): Promise<JaraActor> {
 
 export async function getLiveJaraConfig() {
   try {
-    let live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
-    if (!live) live = await (db as any).jaraConfig.findFirst({ orderBy: { version: 'desc' } })
+    let live = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
+    if (!live) live = await typedDb.jaraConfig.findFirst({ orderBy: { version: 'desc' } })
     return live || { ...JARA_DEFAULT_CONFIG, isDefault: true }
   } catch {
     return { ...JARA_DEFAULT_CONFIG, isDefault: true }
@@ -214,7 +204,7 @@ export async function writeJaraAudit(entry: {
   userAgent?: string | null
 }) {
   try {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: {
         action: entry.action,
         actorId: entry.actorId ?? null,

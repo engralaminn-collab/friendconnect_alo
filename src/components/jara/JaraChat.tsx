@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Send, Sparkles, Phone, Video, Settings, Bot, Loader2, Eye, CalendarPlus, X, Upload } from "lucide-react"
+import { Send, Phone, Video, Settings, Bot, Loader2, Eye, CalendarPlus, X, Upload, MessageSquareText, Terminal } from "lucide-react"
 import { JaraAvatar } from "./JaraAvatar"
 import { JaraVoiceCall } from "./JaraVoiceCall"
 import { toast } from "sonner"
@@ -14,19 +14,23 @@ type ChatMsg = { role: "user" | "assistant"; content: string; meta?: any }
 interface JaraChatProps {
   config: any
   currentUser: any
+  initialCallMode?: "audio" | "video" | null
+  onClearInitialCallMode?: () => void
   pendingProposal?: any | null
   onProposalApprove?: (proposal: any) => void
   onProposalReject?: (proposal: any) => void
   onOpenConfig?: () => void
 }
 
-export function JaraChat({ config, currentUser, pendingProposal, onProposalApprove, onProposalReject, onOpenConfig }: JaraChatProps) {
+export function JaraChat({ config, currentUser, initialCallMode = null, onClearInitialCallMode, pendingProposal, onProposalApprove, onProposalReject, onOpenConfig }: JaraChatProps) {
   const [messages, setMessages] = useState<ChatMsg[]>([
     { role: "assistant", content: "Hello! I'm Jara — your AI assistant on FriendConnect. 🤖 I can chat in Bangla, English, or Banglish — whichever you prefer! How can I help you today?" },
   ])
   const [input, setInput] = useState("")
   const [loading, setLoading] = useState(false)
-  const [voiceOpen, setVoiceOpen] = useState(false)
+  const [voiceOpen, setVoiceOpen] = useState(Boolean(initialCallMode))
+  const [callMode, setCallMode] = useState<"audio" | "video">(initialCallMode || "audio")
+  const [smsOnlyMode, setSmsOnlyMode] = useState(false)
   const [historyMessages, setHistoryMessages] = useState<ChatMsg[]>([])
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -117,6 +121,20 @@ export function JaraChat({ config, currentUser, pendingProposal, onProposalAppro
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [messages])
 
+  const effectiveSmsOnly = smsOnlyMode || config?.callsEnabled === false
+
+  useEffect(() => {
+    if (!initialCallMode) return
+    if (effectiveSmsOnly) {
+      toast.info("SMS-only mode is active — disable SMS-only mode to start audio/video calls")
+      onClearInitialCallMode?.()
+      return
+    }
+    setCallMode(initialCallMode)
+    setVoiceOpen(true)
+    onClearInitialCallMode?.()
+  }, [initialCallMode, effectiveSmsOnly, onClearInitialCallMode])
+
   async function send() {
     if (!input.trim() || loading) return
     const text = input.trim()
@@ -204,16 +222,66 @@ export function JaraChat({ config, currentUser, pendingProposal, onProposalAppro
           </div>
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" className="rounded-full" onClick={() => setVoiceOpen(v => !v)} title="Voice call with Jara">
+          <Button
+            variant={effectiveSmsOnly ? "default" : "ghost"}
+            size="sm"
+            className={`h-8 px-2 text-xs rounded-full ${effectiveSmsOnly ? "bg-amber-600 hover:bg-amber-700 text-white" : ""}`}
+            onClick={() => {
+              if (config?.callsEnabled === false) {
+                toast.info("Calls are globally disabled by Super Admin (SMS-only mode)")
+                return
+              }
+              const next = !smsOnlyMode
+              setSmsOnlyMode(next)
+              if (next) setVoiceOpen(false)
+              toast.success(next ? "SMS-Only Mode enabled (text & SMS only)" : "Full Mode enabled (SMS, Audio & Video calls)")
+            }}
+            title="Toggle SMS-Only Mode"
+          >
+            <MessageSquareText className="w-3.5 h-3.5 mr-1" />
+            <span className="hidden sm:inline">{effectiveSmsOnly ? "SMS Only" : "SMS"}</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="rounded-full"
+            disabled={effectiveSmsOnly}
+            onClick={() => { setCallMode("audio"); setVoiceOpen(true) }}
+            title={effectiveSmsOnly ? "Disabled in SMS-Only Mode" : "Audio call with Jara"}
+          >
             <Phone className="w-4 h-4" />
           </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="rounded-full"
+            disabled={effectiveSmsOnly}
+            onClick={() => { setCallMode("video"); setVoiceOpen(true) }}
+            title={effectiveSmsOnly ? "Disabled in SMS-Only Mode" : "Full-Body Office Video Call with Jara"}
+          >
+            <Video className="w-4 h-4 text-emerald-600" />
+          </Button>
+          {isSuperAdmin && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="rounded-full"
+              onClick={() => {
+                setInput("/agent help")
+                inputRef.current?.focus()
+              }}
+              title="Super Admin Coding Agent command (/agent help)"
+            >
+              <Terminal className="w-4 h-4 text-violet-600" />
+            </Button>
+          )}
           {isSuperAdmin && (
             <Button variant="ghost" size="icon" className="rounded-full" onClick={() => { setMeetingStudioOpen(true); loadMeetings() }} title="Create Custom Meeting / Video Call">
               <CalendarPlus className="w-4 h-4" />
             </Button>
           )}
           {isSuperAdmin && (
-            <Button variant="ghost" size="icon" className="rounded-full" onClick={onOpenConfig} title="Jara Configuration Center">
+            <Button variant="ghost" size="icon" className="rounded-full" onClick={onOpenConfig} title="Jara Configuration Center (SMS & Coding Agent)">
               <Settings className="w-4 h-4" />
             </Button>
           )}
@@ -271,16 +339,21 @@ export function JaraChat({ config, currentUser, pendingProposal, onProposalAppro
         </div>
       </div>
 
-      {/* Voice call overlay */}
+      {/* Audio / Full-Body Office Video Call overlay */}
       {voiceOpen && (
         <div className="absolute inset-0 z-20 bg-background flex flex-col">
           <div className="flex items-center justify-between px-4 py-2 border-b">
-            <h3 className="font-medium text-sm flex items-center gap-2"><Phone className="w-4 h-4" /> Browser voice mode with Jara</h3>
+            <h3 className="font-medium text-sm flex items-center gap-2">
+              {callMode === "video" ? <Video className="w-4 h-4 text-emerald-600" /> : <Phone className="w-4 h-4" />}
+              {callMode === "video" ? "Jara Full-Body Office Video Presentation Call" : "Audio Call with Jara"}
+            </h3>
             <Button variant="ghost" size="sm" onClick={() => setVoiceOpen(false)}>Close</Button>
           </div>
           <div className="flex-1 overflow-hidden">
             <JaraVoiceCall
+              key={callMode}
               config={config}
+              initialMode={callMode}
               onEnd={() => setVoiceOpen(false)}
               onTranscript={(text, isUser) => {
                 const role = isUser ? "user" : "assistant"
@@ -326,7 +399,7 @@ export function JaraChat({ config, currentUser, pendingProposal, onProposalAppro
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() } }}
-          placeholder={isSuperAdmin ? "Chat with Jara… (try: 'Jara, change your background to futuristic')" : "Message Jara…"}
+          placeholder={isSuperAdmin ? "Message Jara or run Coding Agent (/agent status, /agent search …)…" : effectiveSmsOnly ? "SMS-Only Mode — message Jara…" : "Message Jara…"}
           disabled={loading}
           className="rounded-full"
         />

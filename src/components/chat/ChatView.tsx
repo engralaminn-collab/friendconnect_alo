@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react"
 import { Avatar } from "./Avatar"
 import { MessageItem, type MessageData } from "./MessageItem"
 import { Composer } from "./Composer"
+import { GroupCallView } from "./GroupCallView"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -66,6 +67,9 @@ export function ChatView({
 }) {
   const [messages, setMessages] = useState<MessageData[]>([])
   const [loading, setLoading] = useState(true)
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const [replyingTo, setReplyingTo] = useState<MessageData | null>(null)
   const [editing, setEditing] = useState<MessageData | null>(null)
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set())
@@ -74,6 +78,7 @@ export function ChatView({
   const [searchResults, setSearchResults] = useState<MessageData[]>([])
   const [starredOpen, setStarredOpen] = useState(false)
   const [starredItems, setStarredItems] = useState<any[]>([])
+  const [groupCallType, setGroupCallType] = useState<"audio" | "video" | null>(null)
   const [presence, setPresence] = useState<{ online: boolean; lastSeenAt?: string }>({ online: false })
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -95,11 +100,41 @@ export function ChatView({
     try {
       const r = await fetch(`/api/conversations/${conversation.id}/messages?limit=50`)
       const body = await r.json()
-      setMessages(body.messages || [])
+      const list = body.messages || []
+      setMessages(list)
+      const cursor = typeof body.nextCursor === "string" && body.nextCursor ? body.nextCursor : null
+      setNextCursor(cursor)
+      setHasMore(Boolean(cursor))
     } finally {
       setLoading(false)
     }
   }, [conversation.id])
+
+  const loadOlderMessages = useCallback(async () => {
+    if (loadingOlder || !hasMore || messages.length === 0) return
+    const anchor = nextCursor || messages[0]?.id
+    if (!anchor) return
+    setLoadingOlder(true)
+    try {
+      const r = await fetch(`/api/conversations/${conversation.id}/messages?limit=50&cursor=${encodeURIComponent(anchor)}`)
+      const body = await r.json().catch(() => ({}))
+      const older: MessageData[] = body.messages || []
+      const cursor = typeof body.nextCursor === "string" && body.nextCursor ? body.nextCursor : null
+      setNextCursor(cursor)
+      if (older.length === 0) {
+        setHasMore(false)
+        return
+      }
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id))
+        const fresh = older.filter((m) => !seen.has(m.id))
+        return [...fresh, ...prev]
+      })
+      setHasMore(Boolean(cursor))
+    } finally {
+      setLoadingOlder(false)
+    }
+  }, [conversation.id, hasMore, loadingOlder, messages, nextCursor])
 
   useEffect(() => {
     loadMessages()
@@ -316,8 +351,19 @@ export function ChatView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ emoji }),
       })
-      if (!r.ok) throw new Error("Failed")
-      await loadMessages()
+      const body = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(body?.error || "Failed")
+      const isAdded = body?.action === "added" || body?.op === "add"
+      setMessages((prev) =>
+        prev.map((row) => {
+          if (row.id !== m.id) return row
+          const existing = (row.reactions || []).filter((x) => !(x.userId === currentUserId && x.emoji === emoji))
+          const reactions = isAdded
+            ? [...existing, { id: `${m.id}-${currentUserId}-${emoji}`, emoji, userId: currentUserId, user: { id: currentUserId, username: "" } }]
+            : existing
+          return { ...row, reactions }
+        })
+      )
     } catch {
       toast.error("Could not save the reaction")
     }
@@ -429,10 +475,20 @@ export function ChatView({
         </Button>
         {otherUser && (
           <>
-            <Button variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "audio")} title="Voice call">
+            <Button data-testid="chat-audio-call" variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "audio")} title="Voice call">
               <Phone className="w-5 h-5" />
             </Button>
-            <Button variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "video")} title="Video call">
+            <Button data-testid="chat-video-call" variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "video")} title="Video call">
+              <Video className="w-5 h-5" />
+            </Button>
+          </>
+        )}
+        {isGroup && (
+          <>
+            <Button data-testid="chat-group-audio-call" variant="ghost" size="icon" className="rounded-full" onClick={() => setGroupCallType("audio")} title="Group voice call">
+              <Phone className="w-5 h-5" />
+            </Button>
+            <Button data-testid="chat-group-video-call" variant="ghost" size="icon" className="rounded-full" onClick={() => setGroupCallType("video")} title="Group video call">
               <Video className="w-5 h-5" />
             </Button>
           </>
@@ -525,7 +581,15 @@ export function ChatView({
             <div className="text-sm">No messages yet. Say hello!</div>
           </div>
         ) : (
-          messages.map((m, i) => {
+          <>
+          {hasMore && (
+            <div className="flex justify-center py-2">
+              <Button variant="ghost" size="sm" onClick={loadOlderMessages} disabled={loadingOlder}>
+                {loadingOlder ? "Loading older messages…" : "Load older messages"}
+              </Button>
+            </div>
+          )}
+          {messages.map((m, i) => {
             const prev = messages[i - 1]
             const showSender = !prev || prev.senderId !== m.senderId || (new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() > 5 * 60_000)
             const showDateSeparator = !prev || !sameDay(prev.createdAt, m.createdAt)
@@ -554,7 +618,8 @@ export function ChatView({
                 </div>
               </div>
             )
-          })
+          })}
+          </>
         )}
         <div ref={bottomRef} />
       </div>
@@ -592,6 +657,15 @@ export function ChatView({
           </div>
         </DialogContent>
       </Dialog>
+
+      {isGroup && groupCallType && (
+        <GroupCallView
+          conversationId={conversation.id}
+          conversationTitle={title}
+          callType={groupCallType}
+          onClose={() => setGroupCallType(null)}
+        />
+      )}
     </div>
   )
 }

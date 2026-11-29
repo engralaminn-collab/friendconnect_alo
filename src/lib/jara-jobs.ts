@@ -83,10 +83,10 @@ export interface JobRecord {
   updatedAt: Date
 }
 
-async function store(): Promise<any> {
+async function store() {
   try {
-    const { db } = await import('@/lib/db')
-    return (db as any).jaraJob
+    const { typedDb } = await import('@/lib/db-typed')
+    return typedDb.jaraJob
   } catch (e: any) {
     throw new JaraJobStoreError(`Jara job store unavailable: ${e?.message || e}`)
   }
@@ -131,21 +131,39 @@ export async function enqueueJob(input: EnqueueJobInput): Promise<JobRecord> {
 /**
  * Claim the oldest due pending job of the given types. Explicit act — callers
  * must be authenticated system components, never Jara chat output.
+ *
+ * Uses a short distributed lock (`withDistributedLock`) to prevent multi-instance
+ * stampedes, paired with an atomic DB compare-and-swap (`updateMany`) so single
+ * and multi-node deployments can never double-claim the same job row.
  */
 export async function claimNextPendingJob(types?: string[]): Promise<JobRecord | null> {
-  return withStore(async (jobs) => {
-    const now = new Date()
-    const where: any = { status: 'pending', runAfter: { lte: now } }
-    if (types && types.length > 0) where.type = { in: types }
-    const candidate = await jobs.findFirst({ where, orderBy: { runAfter: 'asc' } })
-    if (!candidate) return null
-    const claimed = await jobs.updateMany({
-      where: { id: candidate.id, status: 'pending' },
-      data: { status: 'running', startedAt: now, attempts: { increment: 1 } },
+  const claim = async (): Promise<JobRecord | null> =>
+    withStore(async (jobs) => {
+      const now = new Date()
+      const where: any = { status: 'pending', runAfter: { lte: now } }
+      if (types && types.length > 0) where.type = { in: types }
+      const candidate = await jobs.findFirst({ where, orderBy: { runAfter: 'asc' } })
+      if (!candidate) return null
+      const claimed = await jobs.updateMany({
+        where: { id: candidate.id, status: 'pending' },
+        data: { status: 'running', startedAt: now, attempts: { increment: 1 } },
+      })
+      if (!claimed?.count) return null // lost the race to another worker
+      return (await jobs.findUnique({ where: { id: candidate.id } })) as JobRecord
     })
-    if (!claimed?.count) return null // lost the race to another worker
-    return (await jobs.findUnique({ where: { id: candidate.id } })) as JobRecord
-  })
+
+  try {
+    const { withDistributedLock } = await import('@/lib/cache')
+    const lockScope = types && types.length > 0 ? [...types].sort().join(',') : 'all'
+    return await withDistributedLock(`fc:jara-job-claim:${lockScope}`, 5, claim, {
+      waitMs: 1500,
+      retryDelayMs: 25,
+    })
+  } catch (err: any) {
+    if (err instanceof JaraJobStoreError) throw err
+    // Fallback to DB atomic CAS if cache module is unavailable
+    return claim()
+  }
 }
 
 export async function completeJob(id: string, result?: unknown): Promise<JobRecord> {

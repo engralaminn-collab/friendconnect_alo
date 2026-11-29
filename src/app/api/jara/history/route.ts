@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { requireSuperAdmin } from '@/lib/jara-admin'
 
 // This endpoint returns global administrative audit/configuration history.
@@ -15,8 +15,8 @@ export async function GET(req: NextRequest) {
   const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(Math.trunc(requestedLimit), 100)) : 50
 
   const [logs, configs] = await Promise.all([
-    (db as any).jaraAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: limit }).catch(() => []),
-    (db as any).jaraConfig.findMany({ orderBy: { version: 'desc' }, take: 20 }).catch(() => []),
+    typedDb.jaraAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: limit }).catch(() => []),
+    typedDb.jaraConfig.findMany({ orderBy: { version: 'desc' }, take: 20 }).catch(() => []),
   ])
 
   return json({ logs, configs })

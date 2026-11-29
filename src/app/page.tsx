@@ -9,24 +9,24 @@ import { NewChatModal } from "@/components/chat/NewChatModal"
 import { ProfileModal } from "@/components/chat/ProfileModal"
 import { NotificationsPanel } from "@/components/chat/NotificationsPanel"
 import { getSocket, getExistingSocket, disconnectSocket } from "@/lib/socket"
-import { MessageCircle, Loader2, MessageSquare, Bot, Sparkles, Settings, Phone } from "lucide-react"
+import { MessageCircle, Loader2, MessageSquare, Bot, Settings } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { toast } from "sonner"
 import { IncomingCallModal, type IncomingCallData } from "@/components/chat/IncomingCallModal"
 import { CallView, type ActiveCall } from "@/components/chat/CallView"
-import { nanoid } from "nanoid"
 import { JaraChat } from "@/components/jara/JaraChat"
 import { JaraConfigCenter } from "@/components/jara/JaraConfigCenter"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 export default function Home() {
-  const { data: session, status } = useSession()
+  const { status } = useSession()
   const [bootstrapped, setBootstrapped] = useState(false)
   const [currentUser, setCurrentUser] = useState<any>(null)
   const [conversations, setConversations] = useState<ConversationData[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [friends, setFriends] = useState<any[]>([])
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set())
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set())
   const [socketReady, setSocketReady] = useState(false)
   const [socket, setSocket] = useState<any>(null)
   const [incomingCall, setIncomingCall] = useState<IncomingCallData | null>(null)
@@ -34,11 +34,11 @@ export default function Home() {
   const [showNewChat, setShowNewChat] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
-  const [showAI, setShowAI] = useState(false)
   const [unreadNotifications, setUnreadNotifications] = useState(0)
   const [jaraConfig, setJaraConfig] = useState<any>(null)
   const [jaraPending, setJaraPending] = useState<any>(null)
   const [jaraView, setJaraView] = useState(false)
+  const [jaraInitialCallMode, setJaraInitialCallMode] = useState<"audio" | "video" | null>(null)
   const [showJaraConfig, setShowJaraConfig] = useState(false)
   const heartbeatRef = useRef<any>(null)
   const selectedRef = useRef<string | null>(null)
@@ -64,6 +64,14 @@ export default function Home() {
   }
 
   function handleStartCall(peerUserId: string, peerName: string, peerAvatarUrl: string | null | undefined, callType: "audio" | "video") {
+    // Jara is an interactive AI user: route audio/video calls straight into Jara's live Audio / Full-Body Office Video Call!
+    if (peerUserId === "jara-ai-system-001") {
+      setSelectedId(null)
+      setJaraView(true)
+      setJaraInitialCallMode(callType)
+      fetchJara()
+      return
+    }
     if (!socket?.connected) { toast.error("Realtime not connected"); return }
     if (activeCall) { toast.error("Already in a call"); return }
     socket.emit("call:invite", { targetUserId: peerUserId, type: callType }, (result: any) => {
@@ -76,7 +84,8 @@ export default function Home() {
   }
   function handleAcceptCall() {
     if (!incomingCall || !socket?.connected) return
-    socket.emit("call:accepted", { toUserId: incomingCall.fromUserId, callId: incomingCall.callId })
+    // Do NOT emit a premature empty `call:accepted` before CallView creates the
+    // SDP answer; CallView emits `call:answer` once acceptOffer() resolves.
     setActiveCall({ callId: incomingCall.callId, callType: incomingCall.callType, peer: { id: incomingCall.fromUserId, name: incomingCall.fromName, avatarUrl: incomingCall.fromAvatarUrl }, role: "callee", remoteOffer: incomingCall.offer })
     setIncomingCall(null)
   }
@@ -85,7 +94,7 @@ export default function Home() {
     if (socket?.connected) socket.emit("call:rejected", { toUserId: incomingCall.fromUserId, callId: incomingCall.callId })
     setIncomingCall(null)
   }
-  function handleEndCall() { setActiveCall(null) }
+  const handleEndCall = useCallback(() => { setActiveCall(null) }, [])
 
   const fetchJara = useCallback(async () => {
     try {
@@ -121,7 +130,16 @@ export default function Home() {
       setStarredIds(new Set((starredBody.starred || []).map((s: any) => s.id)))
       setBootstrapped(true)
       fetchJara()
-    } catch (e) {
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search)
+        if (params.get("view") === "jara") {
+          setJaraView(true)
+          setSelectedId(null)
+        } else if (params.get("action") === "new-chat") {
+          setShowNewChat(true)
+        }
+      }
+    } catch {
       setBootstrapped(false)
     }
   }, [fetchJara])
@@ -130,6 +148,10 @@ export default function Home() {
     if (status === "authenticated") {
       bootstrap()
     } else if (status === "unauthenticated") {
+      disconnectSocket()
+      setSocket(null)
+      setSocketReady(false)
+      setOnlineIds(new Set())
       setBootstrapped(false)
       setCurrentUser(null)
     }
@@ -197,13 +219,25 @@ export default function Home() {
         s.on("call:rejected", (data: any) => { if (activeCallRef.current?.callId === data.callId) { setActiveCall(null); toast.info("Call rejected") } })
         s.on("call:ended", (data: any) => { if (activeCallRef.current?.callId === data.callId) { setActiveCall(null); toast.info("Call ended") } })
         // Listen for new messages globally to refresh sidebar + notification badge
-        s.on("message:new", (data: any) => {
+        s.on("message:new", () => {
           // refresh conversation list (last message preview, unread counts)
           refreshConversations()
         })
         s.on("message:updated", () => refreshConversations())
         s.on("message:deleted", () => refreshConversations())
         s.on("message:reaction", () => refreshConversations())
+        s.on("online:update", (ids: string[]) => {
+          if (Array.isArray(ids)) setOnlineIds(new Set(ids))
+        })
+        s.on("presence", (data: { userId?: string; online?: boolean }) => {
+          if (!data?.userId) return
+          setOnlineIds((prev) => {
+            const next = new Set(prev)
+            if (data.online) next.add(data.userId!)
+            else next.delete(data.userId!)
+            return next
+          })
+        })
         if (!s.connected) s.connect()
         else setSocketReady(true)
       } catch (e) {
@@ -325,6 +359,7 @@ export default function Home() {
             onConversationChanged={refreshConversations}
             unreadNotifications={unreadNotifications}
             onOpenNotifications={() => setShowNotifications(true)}
+            onlineIds={onlineIds}
           />
         </div>
         {(currentUser?.role === "admin" || currentUser?.role === "superadmin") && (
@@ -342,6 +377,8 @@ export default function Home() {
           <JaraChat
             config={jaraConfig}
             currentUser={currentUser}
+            initialCallMode={jaraInitialCallMode}
+            onClearInitialCallMode={() => setJaraInitialCallMode(null)}
             pendingProposal={jaraPending}
             onProposalApprove={async (p) => {
               try {

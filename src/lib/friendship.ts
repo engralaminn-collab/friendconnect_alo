@@ -22,6 +22,8 @@
  */
 
 import { db } from '@/lib/db'
+import { withDistributedLock } from '@/lib/cache'
+import { revokeGrantsBetweenUsers } from '@/lib/file-access'
 
 export type FriendshipStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'BLOCKED'
 export type FriendAction =
@@ -150,7 +152,9 @@ export function pairKey(a: string, b: string): string {
 async function withPairLock<T>(a: string, b: string, work: () => Promise<T>): Promise<T> {
   const key = pairKey(a, b)
   const previous = pairLocks.get(key) ?? Promise.resolve()
-  const run = previous.catch(() => undefined).then(work)
+  const run = previous
+    .catch(() => undefined)
+    .then(() => withDistributedLock(`fc:pair-lock:${key}`, 10, work, { waitMs: 5000, retryDelayMs: 25 }))
   const tail = run.catch(() => undefined)
   pairLocks.set(key, tail)
   try {
@@ -231,7 +235,7 @@ async function applyFriendActionLocked(
       if (existing.status !== 'PENDING') {
         throw new FriendError('That request is no longer pending', 409, 'NOT_PENDING')
       }
-      const updated = await db.friendship.update({
+      await db.friendship.update({
         where: { id: existing.id },
         data: { status: 'ACCEPTED' },
       })
@@ -269,6 +273,7 @@ async function applyFriendActionLocked(
         throw new FriendError('Unblock this user first', 409, 'BLOCKED')
       }
       await db.friendship.delete({ where: { id: existing.id } })
+      await revokeGrantsBetweenUsers(userId, targetId, { includeMessages: false })
       return { ok: true, status: 'NONE', changed: true, friendshipId: existing.id }
     }
 
@@ -294,6 +299,7 @@ async function applyFriendActionLocked(
           data: { requesterId: userId, receiverId: targetId, status: 'BLOCKED', blockerId: userId },
         })
       }
+      await revokeGrantsBetweenUsers(userId, targetId, { includeMessages: true })
       return { ok: true, status: 'BLOCKED', changed: !already }
     }
 

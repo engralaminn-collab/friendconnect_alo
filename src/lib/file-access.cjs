@@ -46,6 +46,51 @@ function asTime(value) {
   return Number.isFinite(time) ? time : null
 }
 
+/**
+ * Extract a canonical `/api/files/<id>` path from a relative path or full URL.
+ * Returns `null` when the value does not reference an internal file endpoint.
+ */
+function extractInternalFileUrl(raw) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let pathname = trimmed
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      pathname = new URL(trimmed).pathname
+    } catch {
+      return null
+    }
+  } else {
+    pathname = trimmed.split(/[?#]/, 1)[0]
+  }
+  const match = pathname.match(/^\/api\/files\/([A-Za-z0-9_-]{1,128})$/)
+  return match ? `/api/files/${match[1]}` : null
+}
+
+/** True when a block exists in either direction between `a` and `b`. */
+async function hasActiveBlock(db, a, b) {
+  if (!a || !b || a === b) return false
+  if (db.block && typeof db.block.findFirst === 'function') {
+    const blocked = await db.block.findFirst({
+      where: { OR: [{ fromId: a, toId: b }, { fromId: b, toId: a }] },
+      select: { id: true },
+    })
+    if (blocked) return true
+  }
+  if (db.friendship && typeof db.friendship.findFirst === 'function') {
+    const rel = await db.friendship.findFirst({
+      where: {
+        status: 'BLOCKED',
+        OR: [{ requesterId: a, receiverId: b }, { requesterId: b, receiverId: a }],
+      },
+      select: { id: true, status: true },
+    })
+    if (rel && rel.status === 'BLOCKED') return true
+  }
+  return false
+}
+
 /** Grant access, ignoring the unique-constraint race on (fileUrl, userId). */
 async function grantFileAccess(fileUrl, userId, source, options = {}, store = null) {
   if (!fileUrl || !userId) return
@@ -96,6 +141,139 @@ async function revokeMessageGrants(message, store = null) {
   if (!message || !message.id) return
   try {
     await resolveStore(store).fileAccess.deleteMany({ where: { messageId: message.id } })
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * Revoke grants between two users on each other's owned files.
+ * - On block (`includeMessages: true`): revokes story, profile, and DM grants in both directions.
+ * - On unfriend (`includeMessages: false`): revokes story_viewer and profile_public grants in both directions.
+ */
+async function revokeGrantsBetweenUsers(userA, userB, options = {}, store = null) {
+  if (!userA || !userB || userA === userB) return
+  const db = resolveStore(store)
+  const includeMessages = Boolean(options && options.includeMessages)
+  const sources = includeMessages
+    ? ['story_viewer', 'profile_public', 'message_recipient', 'message_sender']
+    : ['story_viewer', 'profile_public']
+
+  try {
+    const [filesA, filesB] = await Promise.all([
+      db.file && typeof db.file.findMany === 'function'
+        ? db.file.findMany({ where: { ownerId: userA }, select: { url: true } })
+        : [],
+      db.file && typeof db.file.findMany === 'function'
+        ? db.file.findMany({ where: { ownerId: userB }, select: { url: true } })
+        : [],
+    ])
+    const urlsA = filesA.map((f) => f.url).filter(Boolean)
+    const urlsB = filesB.map((f) => f.url).filter(Boolean)
+
+    if (urlsA.length) {
+      await db.fileAccess.deleteMany({
+        where: { userId: userB, fileUrl: { in: urlsA }, source: { in: sources } },
+      })
+    }
+    if (urlsB.length) {
+      await db.fileAccess.deleteMany({
+        where: { userId: userA, fileUrl: { in: urlsB }, source: { in: sources } },
+      })
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * Revoke `group_member` grants for `userId` on files shared inside `groupId`.
+ */
+async function revokeGroupMemberGrants(groupId, userId, store = null) {
+  if (!groupId || !userId) return
+  const db = resolveStore(store)
+  try {
+    const messages =
+      db.message && typeof db.message.findMany === 'function'
+        ? await db.message.findMany({
+            where: { groupId },
+            select: { id: true, fileUrl: true },
+          })
+        : []
+    const messageIds = messages.map((m) => m.id).filter(Boolean)
+    const fileUrls = Array.from(new Set(messages.map((m) => m.fileUrl).filter(Boolean)))
+    if (messageIds.length) {
+      await db.fileAccess.deleteMany({
+        where: { userId, source: 'group_member', messageId: { in: messageIds } },
+      })
+    }
+    if (fileUrls.length) {
+      await db.fileAccess.deleteMany({
+        where: { userId, source: 'group_member', fileUrl: { in: fileUrls } },
+      })
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * Revoke cached `profile_public` grants on a user's profile photo / avatar URLs
+ * (for example when profile visibility switches away from PUBLIC or the photo changes).
+ */
+async function revokeProfilePublicGrants(userId, store = null, extraUrls = []) {
+  if (!userId) return
+  const db = resolveStore(store)
+  try {
+    const urls = new Set((Array.isArray(extraUrls) ? extraUrls : []).filter(Boolean))
+    if (db.profile && typeof db.profile.findUnique === 'function') {
+      const profile = await db.profile.findUnique({ where: { userId }, select: { photoUrl: true } }).catch(() => null)
+      if (profile && profile.photoUrl) urls.add(profile.photoUrl)
+    } else if (db.profile && typeof db.profile.findFirst === 'function') {
+      const profile = await db.profile.findFirst({ where: { userId }, select: { photoUrl: true } }).catch(() => null)
+      if (profile && profile.photoUrl) urls.add(profile.photoUrl)
+    }
+    if (db.user && typeof db.user.findUnique === 'function') {
+      const user = await db.user.findUnique({ where: { id: userId }, select: { avatarUrl: true } }).catch(() => null)
+      if (user && user.avatarUrl) urls.add(user.avatarUrl)
+    }
+    const urlList = Array.from(urls)
+    if (!urlList.length) return
+    await db.fileAccess.deleteMany({
+      where: { fileUrl: { in: urlList }, source: 'profile_public' },
+    })
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * Revoke `story_viewer` grants associated with a story's media URL (when expired or deleted).
+ */
+async function revokeStoryGrants(story, store = null) {
+  if (!story) return
+  const db = resolveStore(store)
+  const raw = story.mediaUrl || story.content || null
+  const url = extractInternalFileUrl(raw)
+  if (!url) return
+  try {
+    // Only revoke if no other active/highlight story by the same author still references this URL.
+    if (db.story && typeof db.story.findFirst === 'function') {
+      const now = new Date()
+      const stillLive = await db.story.findFirst({
+        where: {
+          userId: story.userId,
+          content: url,
+          ...(story.id ? { id: { not: story.id } } : {}),
+          OR: [{ expiresAt: { gt: now } }, { isHighlight: true }],
+        },
+        select: { id: true },
+      })
+      if (stillLive) return
+    }
+    await db.fileAccess.deleteMany({
+      where: { fileUrl: url, source: 'story_viewer' },
+    })
   } catch {
     /* best effort */
   }
@@ -257,11 +435,86 @@ async function canDownloadFile(userId, file, store = null) {
   // 1. owner
   if (file.ownerId === userId) return true
 
-  // 2. explicit grant
+  // Live block check: a block always overrides cached social/message grants.
+  if (file.ownerId && (await hasActiveBlock(db, userId, file.ownerId))) {
+    await revokeFileAccess(file.url, userId, db)
+    return false
+  }
+
+  // 2. explicit grant (re-validated against live expiry and mutable social state)
   const grant = await db.fileAccess.findFirst({ where: { fileUrl: file.url, userId } })
   if (grant) {
     const expiry = asTime(grant.expiresAt)
-    if (expiry === null || expiry > Date.now()) return true
+    if (expiry !== null && expiry <= Date.now()) {
+      await revokeFileAccess(file.url, userId, db)
+    } else if (grant.source === 'profile_public') {
+      if (await profileIsPublicTo(file.url, userId, db, file.ownerId || null)) {
+        return true
+      }
+      await revokeFileAccess(file.url, userId, db)
+    } else if (grant.source === 'story_viewer') {
+      // If the store supports Story queries (real DB), confirm the story is still
+      // live/highlighted and the viewer is still an accepted, unblocked friend.
+      let storyAllowed = true
+      if (db.story && typeof db.story.findFirst === 'function') {
+        const now = new Date()
+        const liveStory = await db.story.findFirst({
+          where: {
+            content: file.url,
+            OR: [{ expiresAt: { gt: now } }, { isHighlight: true }],
+          },
+          select: { id: true, userId: true },
+        })
+        if (!liveStory) {
+          storyAllowed = false
+        } else if (liveStory.userId !== userId) {
+          if (await hasActiveBlock(db, userId, liveStory.userId)) {
+            storyAllowed = false
+          } else if (db.friendship && typeof db.friendship.findFirst === 'function') {
+            const rel = await db.friendship.findFirst({
+              where: {
+                status: 'ACCEPTED',
+                OR: [
+                  { requesterId: userId, receiverId: liveStory.userId },
+                  { requesterId: liveStory.userId, receiverId: userId },
+                ],
+              },
+              select: { id: true },
+            })
+            if (!rel) storyAllowed = false
+          }
+        }
+      }
+      if (storyAllowed) return true
+      await revokeFileAccess(file.url, userId, db)
+    } else if (grant.source === 'group_member') {
+      // If the store supports single-row message + membership lookup (real DB),
+      // confirm the caller is still a member of the group that shared this file.
+      let memberAllowed = true
+      if (
+        grant.messageId &&
+        db.message &&
+        typeof db.message.findUnique === 'function' &&
+        db.groupMember &&
+        typeof db.groupMember.findUnique === 'function'
+      ) {
+        const msg = await db.message.findUnique({
+          where: { id: grant.messageId },
+          select: { groupId: true },
+        })
+        if (msg && msg.groupId) {
+          const membership = await db.groupMember.findUnique({
+            where: { groupId_userId: { groupId: msg.groupId, userId } },
+            select: { id: true },
+          })
+          if (!membership) memberAllowed = false
+        }
+      }
+      if (memberAllowed) return true
+      await revokeFileAccess(file.url, userId, db)
+    } else {
+      return true
+    }
   }
 
   // 3. public profile media
@@ -333,9 +586,14 @@ async function backfillFileAccess(store = null, options = {}) {
 
 module.exports = {
   setStoreProvider,
+  extractInternalFileUrl,
   grantFileAccess,
   revokeFileAccess,
   revokeMessageGrants,
+  revokeGrantsBetweenUsers,
+  revokeGroupMemberGrants,
+  revokeProfilePublicGrants,
+  revokeStoryGrants,
   grantMessageFileAccess,
   grantStoryFileAccess,
   grantGroupFileAccess,

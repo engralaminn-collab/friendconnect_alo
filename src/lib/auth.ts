@@ -3,7 +3,12 @@ import CredentialsProvider from "next-auth/providers/credentials"
 import bcrypt from "bcryptjs"
 import { randomBytes } from "crypto"
 import { db } from "@/lib/db"
-import { MAX_TOTP_ATTEMPTS, verifySecondFactor } from "@/lib/two-factor"
+import {
+  isTwoFactorLocked,
+  recordTwoFactorFailure,
+  clearTwoFactorAttempts,
+  verifySecondFactor,
+} from "@/lib/two-factor"
 
 const DEV_SECRET = "friendconnect-dev-secret-change-in-production"
 
@@ -80,10 +85,6 @@ export const authOptions: NextAuthOptions = {
         // through, so checking it only in /api/auth/login would leave 2FA
         // users able to sign in with a password alone.
         if (user.twoFactorEnabled) {
-          // Finding #6: the challenge accepts a current TOTP code *or* an unused
-          // backup code. Backup codes were previously generated at enrolment and
-          // then never checked anywhere, so recovering a lost device was
-          // impossible. verifySecondFactor also consumes a backup code on use.
           const code = String(
             (credentials as Record<string, unknown>).totp ??
               (credentials as Record<string, unknown>).backupCode ??
@@ -91,17 +92,14 @@ export const authOptions: NextAuthOptions = {
           ).trim()
           if (!code) return null
 
-          if (Number(user.twoFactorAttempts ?? 0) >= MAX_TOTP_ATTEMPTS) return null
+          if (await isTwoFactorLocked(user.id)) return null
 
           const second = await verifySecondFactor(user, code)
           if (!second.ok) {
-            await db.user.update({
-              where: { id: user.id },
-              data: { twoFactorAttempts: Number(user.twoFactorAttempts ?? 0) + 1 },
-            })
+            await recordTwoFactorFailure(user.id)
             return null
           }
-          await db.user.update({ where: { id: user.id }, data: { twoFactorAttempts: 0 } })
+          await clearTwoFactorAttempts(user.id)
         }
 
         await db.user.update({
@@ -199,13 +197,24 @@ export function validatePassword(password: string): { valid: boolean; reason?: s
 // Math.random() version (finding #5) is not predictable-safe.
 export { generateOtp } from "./one-time-code"
 
-// Extract client IP from request headers (for rate limiting / audit)
+// Extract client IP from request headers (for rate limiting / audit).
+// Forwarded headers are only trusted when TRUST_PROXY=true (i.e. behind a
+// reverse proxy like Caddy that overwrites X-Real-IP / appends X-Forwarded-For).
+// When the app is reachable directly without a trusted proxy, ignoring spoofable
+// X-Forwarded-For headers prevents attackers from forging fresh rate-limit buckets.
 export function clientIp(req: Request): string {
-  const forwarded = req.headers.get("x-forwarded-for")
-  if (forwarded) return forwarded.split(",")[0].trim()
-  const real = req.headers.get("x-real-ip")
-  if (real) return real
-  const cf = req.headers.get("cf-connecting-ip")
-  if (cf) return cf
-  return "unknown"
+  const trustProxy = process.env.TRUST_PROXY === "true"
+  if (trustProxy) {
+    const real = req.headers.get("x-real-ip")?.trim()
+    if (real) return real
+    const cf = req.headers.get("cf-connecting-ip")?.trim()
+    if (cf) return cf
+    const forwarded = req.headers.get("x-forwarded-for")
+    if (forwarded) {
+      // Right-most hop is appended by the trusted proxy; left-most is client-spoofable.
+      const hops = forwarded.split(",").map((s) => s.trim()).filter(Boolean)
+      if (hops.length > 0) return hops[hops.length - 1]
+    }
+  }
+  return "direct"
 }

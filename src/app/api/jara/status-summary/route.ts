@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { getLiveJaraConfig } from '@/lib/jara-admin'
 import { getRendererCapability } from '@/lib/jara-renderer'
 import { getVoiceCapability } from '@/lib/jara-voice'
@@ -11,8 +11,8 @@ export async function GET(_req: NextRequest) {
   if (!me) return errorJson('Unauthorized', 401)
   const cfg = await getLiveJaraConfig()
   const [activeTemp, pendingTemp] = await Promise.all([
-    (db as any).jaraCallPresentation.findFirst({ where: { status: 'applied', isTemporary: true }, orderBy: { createdAt: 'desc' }, include: { profile: true } }).catch(() => null),
-    (db as any).jaraCallPresentation.findFirst({ where: { status: 'active', isTemporary: true, sessionId: null }, orderBy: { createdAt: 'desc' }, include: { profile: true } }).catch(() => null),
+    typedDb.jaraCallPresentation.findFirst({ where: { status: 'applied', isTemporary: true }, orderBy: { createdAt: 'desc' }, include: { profile: true } }).catch(() => null),
+    typedDb.jaraCallPresentation.findFirst({ where: { status: 'active', isTemporary: true, sessionId: null }, orderBy: { createdAt: 'desc' }, include: { profile: true } }).catch(() => null),
   ])
   return json({
     config: {

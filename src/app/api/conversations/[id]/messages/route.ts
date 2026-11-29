@@ -5,7 +5,7 @@ import { filterMessagesVisibleToUser } from "@/lib/ai-input"
 import { grantMessageFileAccess } from "@/lib/file-access"
 import { emitRealtimeToUsers } from "@/lib/realtime-emit"
 import { scheduleJaraReply } from "@/lib/jara-responder"
-import { canReadConversation, canSendInConversation, normalizeMessageContent, MAX_MESSAGE_LENGTH } from "@/lib/socket-security.cjs"
+import { canReadConversation, canSendInConversation, normalizeMessageContent, validateReplyTarget, isMessageDeletedForUser, MAX_MESSAGE_LENGTH } from "@/lib/socket-security.cjs"
 import { JARA_ID } from "@/lib/jara"
 import { fetchMessagePage } from "@/lib/message-page"
 
@@ -49,12 +49,52 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       sender: { select: { id: true, username: true, name: true, avatarUrl: true } },
       attachments: true,
       reactions: { include: { user: { select: { id: true, username: true } } } },
-      replyTo: { select: { id: true, content: true, senderId: true, sender: { select: { username: true, name: true } } } },
+      replyTo: {
+        select: {
+          id: true,
+          content: true,
+          senderId: true,
+          conversationId: true,
+          deletedFor: true,
+          status: true,
+          expiresAt: true,
+          sender: { select: { username: true, name: true } },
+        },
+      },
     },
   })
   // The cursor comes from the raw page, not the filtered one, so the next request
   // resumes after the last row the database actually returned.
-  const visible = filterMessagesVisibleToUser<any>(page, me.id).reverse()
+  const nowMs = Date.now()
+  const visible = filterMessagesVisibleToUser<any>(page, me.id)
+    .map((m) => {
+      if (!m?.replyTo) return m
+      const rt = m.replyTo
+      const crossConversation = rt.conversationId !== conversationId
+      const unavailable =
+        crossConversation ||
+        isMessageDeletedForUser(rt, me.id) ||
+        rt.status === "CANCELLED" ||
+        (rt.expiresAt && new Date(rt.expiresAt).getTime() <= nowMs)
+      if (unavailable) {
+        return {
+          ...m,
+          replyTo: crossConversation
+            ? null
+            : { id: rt.id, content: "", senderId: null, deleted: true, sender: null },
+        }
+      }
+      return {
+        ...m,
+        replyTo: {
+          id: rt.id,
+          content: rt.content,
+          senderId: rt.senderId,
+          sender: rt.sender,
+        },
+      }
+    })
+    .reverse()
   return NextResponse.json({
     messages: visible,
     // Pagination cursor for the next (older) page, or null at the end.
@@ -92,6 +132,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: normalized.ok ? "Empty message" : normalized.error, maxLength: MAX_MESSAGE_LENGTH }, { status })
   }
 
+  const replyCheck = await validateReplyTarget(db, {
+    replyToId,
+    userId: me.id,
+    conversationId,
+  })
+  if (!replyCheck.ok) {
+    return NextResponse.json({ error: replyCheck.error }, { status: replyCheck.status })
+  }
+
   let ownedAttachments: Array<{ id: string; url: string; filename: string; mimeType: string; size: number }> = []
   if (cleanAttachmentIds.length > 0) {
     ownedAttachments = await db.attachment.findMany({
@@ -125,7 +174,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       fileName: firstAtt?.filename ?? null,
       fileSize: firstAtt?.size ?? null,
       mimeType: firstAtt?.mimeType ?? null,
-      replyToId: typeof replyToId === "string" && replyToId ? replyToId : null,
+      replyToId: replyCheck.replyToId,
       ...(cleanAttachmentIds.length
         ? { attachments: { connect: cleanAttachmentIds.map((id) => ({ id })) } }
         : {}),

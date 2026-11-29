@@ -37,10 +37,13 @@ function detectUploadType(buffer) {
   return null
 }
 
-function validateUpload(buffer, fileName, declaredMime, maxBytes = 50 * 1024 * 1024) {
-  const b = Buffer.from(buffer)
-  if (b.length === 0) return { ok: false, status: 400, error: 'Empty files are not supported' }
-  if (b.length > maxBytes) return { ok: false, status: 413, error: 'File too large (max 50MB)' }
+function validateUploadHeader(headerBuffer, fileName, declaredMime, totalBytes, maxBytes = 50 * 1024 * 1024) {
+  const b = Buffer.from(headerBuffer)
+  const size = Number(totalBytes)
+  if (!Number.isFinite(size) || size <= 0 || b.length === 0) {
+    return { ok: false, status: 400, error: 'Empty files are not supported' }
+  }
+  if (size > maxBytes) return { ok: false, status: 413, error: 'File too large (max 50MB)' }
   const name = String(fileName || '').replace(/\\/g, '/').split('/').pop() || ''
   const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : ''
   const mime = String(declaredMime || '').split(';', 1)[0].trim().toLowerCase()
@@ -53,6 +56,11 @@ function validateUpload(buffer, fileName, declaredMime, maxBytes = 50 * 1024 * 1
   const signatureMatches = detectedMime === mime || (mime === 'audio/webm' && detectedMime === 'video/webm')
   if (!signatureMatches) return { ok: false, status: 415, error: 'File content does not match the declared type' }
   return { ok: true, ext, mime, detectedMime, safeMime: mime }
+}
+
+function validateUpload(buffer, fileName, declaredMime, maxBytes = 50 * 1024 * 1024) {
+  const b = Buffer.from(buffer)
+  return validateUploadHeader(b, fileName, declaredMime, b.length, maxBytes)
 }
 
 async function sanitizeRasterImage(buffer, mime) {
@@ -69,7 +77,7 @@ async function sanitizeRasterImage(buffer, mime) {
 
 function downloadHeaders(name, ext, mime) {
   const filename = safeDownloadName(name, ext)
-  const asciiFallback = filename.replace(/[^\\x20-\\x7e]/g, '_').replace(/["\\\\]/g, '_')
+  const asciiFallback = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
   return {
     'content-type': mime,
     'content-disposition': `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
@@ -88,4 +96,4 @@ function safeDownloadName(name, ext) {
   return base || `download.${ext}`
 }
 
-module.exports = { TYPES, detectUploadType, validateUpload, safeDownloadName, sanitizeRasterImage, downloadHeaders }
+module.exports = { TYPES, detectUploadType, validateUpload, validateUploadHeader, safeDownloadName, sanitizeRasterImage, downloadHeaders }

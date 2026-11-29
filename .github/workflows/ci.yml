@@ -381,3 +381,163 @@ jobs:
         if: failure()
         shell: bash
         run: docker logs fc-verify-mysql 2>&1 | tail -80 || true
+
+  # ---------------------------------------------------------------------------
+  # Real Coturn TURN + LiveKit SFU runtime verification.
+  #
+  # Proves UDP & TCP TURN relay allocation, auth rejection, relay port range,
+  # CreatePermission, allocation expiry (Refresh lifetime=0), and restart
+  # recovery against the exact pinned Coturn image, PLUS real LiveKit SFU
+  # RoomServiceClient + multi-participant /rtc/validate verification.
+  # ---------------------------------------------------------------------------
+  coturn-livekit-runtime:
+    name: Coturn TURN and LiveKit SFU runtime
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    needs: quality
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.4"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Verify live Coturn UDP/TCP TURN allocation and restart recovery
+        id: coturnverify
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_IP=$(hostname -I | awk '{print $1}')
+          echo "Starting Coturn on HOST_IP=${HOST_IP}"
+          docker run -d --name fc-ci-coturn --network host \
+            coturn/coturn:4.19.2-r0@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f \
+            -n --log-file=stdout --listening-port=3478 \
+            --min-port=49160 --max-port=49200 --realm=friendconnect \
+            --external-ip="${HOST_IP}" --user=friendconnect:ci-turn-secret-pass
+          sleep 3
+          docker ps --filter name=fc-ci-coturn
+          if ! TURN_HOST="${HOST_IP}" TURN_PORT=3478 TURN_USERNAME=friendconnect \
+            TURN_PASSWORD=ci-turn-secret-pass TURN_REALM=friendconnect \
+            TURN_MIN_PORT=49160 TURN_MAX_PORT=49200 \
+            node scripts/coturn-verify.mjs 2>&1 | tee coturn-verify.log; then
+            echo "--- coturn container logs (tail 10) ---" >> coturn-verify.log
+            docker logs fc-ci-coturn 2>&1 | tail -10 >> coturn-verify.log || true
+            exit 1
+          fi
+          echo "--- Restarting Coturn container to verify recovery ---"
+          docker restart fc-ci-coturn
+          sleep 3
+          if ! TURN_HOST="${HOST_IP}" TURN_PORT=3478 TURN_USERNAME=friendconnect \
+            TURN_PASSWORD=ci-turn-secret-pass TURN_REALM=friendconnect \
+            TURN_MIN_PORT=49160 TURN_MAX_PORT=49200 \
+            node scripts/coturn-verify.mjs 2>&1 | tee -a coturn-verify.log; then
+            echo "--- coturn container logs after restart (tail 10) ---" >> coturn-verify.log
+            docker logs fc-ci-coturn 2>&1 | tail -10 >> coturn-verify.log || true
+            exit 1
+          fi
+
+      - name: Report Coturn verification failures as annotations
+        if: steps.coturnverify.outcome == 'failure'
+        shell: bash
+        run: node scripts/report-verification-failures.mjs coturn-verify.log "Coturn runtime"
+
+      - name: Verify live LiveKit SFU room and participant lifecycle
+        id: livekitverify
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name fc-ci-livekit -p 7880:7880 \
+            livekit/livekit-server:latest --dev --bind 0.0.0.0
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:7880/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret \
+            node scripts/livekit-verify.mjs 2>&1 | tee livekit-verify.log
+
+      - name: Report LiveKit verification failures as annotations
+        if: steps.livekitverify.outcome == 'failure'
+        shell: bash
+        run: node scripts/report-verification-failures.mjs livekit-verify.log "LiveKit runtime"
+
+      - name: Fail if Coturn or LiveKit verification failed
+        if: steps.coturnverify.outcome == 'failure' || steps.livekitverify.outcome == 'failure'
+        shell: bash
+        run: |
+          docker logs fc-ci-coturn 2>&1 | tail -60 || true
+          docker logs fc-ci-livekit 2>&1 | tail -60 || true
+          exit 1
+
+      - name: Cleanup Coturn and LiveKit containers
+        if: always()
+        shell: bash
+        run: docker rm -f fc-ci-coturn fc-ci-livekit >/dev/null 2>&1 || true
+
+  # ---------------------------------------------------------------------------
+  # Real Redis 7 multi-instance reliability verification.
+  #
+  # Spawns two independent Node processes against one live Redis 7 server to
+  # prove shared rate limiting, cross-instance TOTP replay defense, distributed
+  # locks, and cross-instance Socket.IO Redis adapter pub/sub delivery.
+  # ---------------------------------------------------------------------------
+  redis-multi-instance:
+    name: Redis 7 multi-instance reliability
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    needs: quality
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.4"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Run two-instance shared-Redis test suite
+        id: redisverify
+        continue-on-error: true
+        env:
+          REDIS_URL: "redis://127.0.0.1:6379"
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test tests/integration/redis-multi-instance.test.cjs 2>&1 | tee redis-verify.log
+
+      - name: Report Redis multi-instance failures as annotations
+        if: steps.redisverify.outcome == 'failure'
+        shell: bash
+        run: node scripts/report-verification-failures.mjs redis-verify.log "Redis multi-instance"
+
+      - name: Fail if Redis multi-instance suite failed
+        if: steps.redisverify.outcome == 'failure'
+        shell: bash
+        run: exit 1
+

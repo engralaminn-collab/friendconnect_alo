@@ -3,7 +3,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { filterMessagesVisibleToUser } from '@/lib/ai-input'
-import { canInteract, isJaraId, normalizeMessageContent } from '@/lib/socket-security.cjs'
+import { canInteract, isJaraId, normalizeMessageContent, validateReplyTarget } from '@/lib/socket-security.cjs'
 import { grantMessageFileAccess } from '@/lib/file-access'
 import { emitRealtimeToUsers } from '@/lib/realtime-emit'
 import { scheduleJaraReply } from '@/lib/jara-responder'
@@ -72,7 +72,10 @@ export async function GET(req: NextRequest) {
         },
       })
       return json({
-        messages: filterMessagesVisibleToUser<any>(messages, me.id).reverse().map((m) => ({
+        messages: filterMessagesVisibleToUser<any>(messages, me.id)
+          .filter((m) => m.status !== 'CANCELLED' && (!m.scheduledFor || new Date(m.scheduledFor) <= now))
+          .reverse()
+          .map((m) => ({
           id: m.id,
           senderId: m.senderId,
           senderName: m.sender.name,
@@ -162,9 +165,14 @@ export async function GET(req: NextRequest) {
         stars: { where: { userId: me.id }, select: { userId: true } },
       },
     })
-    // filter out expired disappearing messages + not-yet-due scheduled messages in JS
+    // filter out cancelled, expired disappearing, and not-yet-due scheduled messages
     const filtered = filterMessagesVisibleToUser<any>(messages, me.id)
-      .filter((m) => (!m.expiresAt || m.expiresAt > now) && (!m.scheduledFor || m.scheduledFor <= now))
+      .filter(
+        (m) =>
+          m.status !== 'CANCELLED' &&
+          (!m.expiresAt || new Date(m.expiresAt) > now) &&
+          (!m.scheduledFor || new Date(m.scheduledFor) <= now),
+      )
     // Mark incoming as seen (only when not searching), and only if this user has
     // read receipts enabled. Finding 8: the socket path already honoured
     // `Profile.readReceipts`, but this REST path marked every thread SEEN
@@ -248,6 +256,14 @@ export async function POST(req: NextRequest) {
     const attachmentError = await assertOwnsAttachment(me.id, body.fileUrl)
     if (attachmentError) return errorJson(attachmentError, 403)
 
+    const replyCheck = await validateReplyTarget(db, {
+      replyToId: body.replyToId,
+      userId: me.id,
+      receiverId,
+      groupId,
+    })
+    if (!replyCheck.ok) return errorJson(replyCheck.error, replyCheck.status)
+
     const msg = await db.message.create({
       data: {
         senderId: me.id,
@@ -259,7 +275,7 @@ export async function POST(req: NextRequest) {
         fileName: body.fileName || null,
         fileSize: body.fileSize || null,
         mimeType: body.mimeType || null,
-        replyToId: body.replyToId || null,
+        replyToId: replyCheck.replyToId,
         status: 'SENT',
       },
     })
