@@ -131,7 +131,9 @@ export function PWAInstallPrompt() {
   return (
     <div
       data-testid="pwa-install-prompt"
-      className="fixed bottom-4 left-4 z-40 w-[calc(100vw-2rem)] max-w-sm pointer-events-auto"
+      role="dialog"
+      aria-label="Install FriendConnect App"
+      className="fixed top-16 left-3 right-3 md:top-auto md:left-auto md:bottom-20 md:right-4 z-40 md:w-80 pointer-events-auto"
     >
       <Card className="shadow-2xl border-emerald-500/40 bg-background/95 backdrop-blur">
         <CardContent className="p-4 flex items-start gap-3">
