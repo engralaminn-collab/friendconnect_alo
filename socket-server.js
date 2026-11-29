@@ -1108,7 +1108,24 @@ async function notifyUser(userId, n) {
   })
 }
 
+const INSTANCE_ID = `sock-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+
+async function acquireJobLease(leaseKey, ttlSeconds) {
+  if (!rateRedis) return true
+  try {
+    const res = await rateRedis.set(leaseKey, INSTANCE_ID, 'EX', ttlSeconds, 'NX')
+    return res === 'OK'
+  } catch {
+    // Graceful degradation on transient Redis error unless fail-closed is configured
+    return process.env.REDIS_OUTAGE_POLICY !== 'fail-closed'
+  }
+}
+
 async function runJobs() {
+  // Multi-instance lease prevents duplicate reminder/story/call sweeps across replicas
+  const hasLease = await acquireJobLease('fc:socket:jobs-lease', 25)
+  if (!hasLease) return
+
   const now = new Date()
   // Finding 26: expired sessions cannot authenticate; remove them.
   try {

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { logger } from '@/lib/logger'
 
 export interface CacheProvider {
@@ -5,6 +6,16 @@ export interface CacheProvider {
   set<T>(key: string, value: T, ttlSeconds?: number): Promise<void>
   del(key: string): Promise<void>
   incr(key: string, ttlSeconds?: number): Promise<number>
+  /**
+   * Atomically set key only if it does not already exist (Redis `SET key val NX EX ttl`).
+   * Returns true if acquired, false if already held.
+   */
+  setNx(key: string, value: string, ttlSeconds: number): Promise<boolean>
+  /**
+   * Token-safe lock release: deletes `key` ONLY if its stored value equals `token`.
+   * Prevents releasing another instance's lock after expiry.
+   */
+  releaseLock(key: string, token: string): Promise<boolean>
   /** Release connections. Optional: the in-process cache has nothing to close. */
   close?(): Promise<void>
 }
@@ -78,7 +89,29 @@ export class MemoryCache implements CacheProvider {
     this.store.set(key, { value: 1, expires })
     return 1
   }
+
+  async setNx(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    const now = Date.now()
+    const existing = this.store.get(key)
+    if (existing && (existing.expires === null || now <= existing.expires)) {
+      return false
+    }
+    if (existing) this.store.delete(key)
+    this.pruneIfNeeded(now)
+    this.store.set(key, { value, expires: ttlSeconds > 0 ? now + ttlSeconds * 1000 : null })
+    return true
+  }
+
+  async releaseLock(key: string, token: string): Promise<boolean> {
+    const existing = this.store.get(key)
+    if (!existing || existing.value !== token) return false
+    this.store.delete(key)
+    return true
+  }
 }
+
+const RELEASE_LOCK_LUA =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end'
 
 class RedisCache implements CacheProvider {
   private client: {
@@ -87,6 +120,7 @@ class RedisCache implements CacheProvider {
     del: (k: string) => Promise<unknown>
     incr: (k: string) => Promise<number>
     expire: (k: string, s: number) => Promise<unknown>
+    eval: (script: string, numKeys: number, ...args: unknown[]) => Promise<unknown>
     on: (ev: string, cb: (err: Error) => void) => void
   }
 
@@ -126,6 +160,16 @@ class RedisCache implements CacheProvider {
     const count = await this.client.incr(key)
     if (count === 1 && ttlSeconds) await this.client.expire(key, ttlSeconds)
     return count
+  }
+
+  async setNx(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    const res = await this.client.set(key, value, 'EX', Math.max(1, Math.ceil(ttlSeconds)), 'NX')
+    return res === 'OK'
+  }
+
+  async releaseLock(key: string, token: string): Promise<boolean> {
+    const res = await this.client.eval(RELEASE_LOCK_LUA, 1, key, token)
+    return Number(res) === 1
   }
 
   async close(): Promise<void> {
@@ -228,6 +272,81 @@ class ResilientCache implements CacheProvider {
       },
       async () => localCount,
     )
+  }
+
+  async setNx(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    if (!this.primary) return this.local.setNx(key, value, ttlSeconds)
+    return this.attempt(
+      'setNx',
+      (cache) => cache.setNx(key, value, ttlSeconds),
+      async () => {
+        if (process.env.REDIS_OUTAGE_POLICY === 'fail-closed') {
+          throw new Error('Redis unavailable under REDIS_OUTAGE_POLICY=fail-closed')
+        }
+        return this.local.setNx(key, value, ttlSeconds)
+      },
+    )
+  }
+
+  async releaseLock(key: string, token: string): Promise<boolean> {
+    await this.local.releaseLock(key, token)
+    if (!this.primary) return true
+    return this.attempt(
+      'releaseLock',
+      (cache) => cache.releaseLock(key, token),
+      async () => false,
+    )
+  }
+
+  isRedisHealthy(): boolean {
+    return this.redisHealthy
+  }
+}
+
+export function getRedisHealth(): {
+  configured: boolean
+  healthy: boolean
+  mode: 'redis' | 'memory-fallback' | 'memory-only'
+  outagePolicy: 'fallback-local' | 'fail-closed'
+} {
+  const configured = Boolean(process.env.REDIS_URL)
+  const outagePolicy = process.env.REDIS_OUTAGE_POLICY === 'fail-closed' ? 'fail-closed' : 'fallback-local'
+  if (!configured) return { configured: false, healthy: false, mode: 'memory-only', outagePolicy }
+  const cache = getCache()
+  const healthy = cache instanceof ResilientCache ? cache.isRedisHealthy() : false
+  return { configured: true, healthy, mode: healthy ? 'redis' : 'memory-fallback', outagePolicy }
+}
+
+/**
+ * Cross-instance distributed mutex backed by Redis `SET NX EX` + Lua token release
+ * (falls back to atomic in-process MemoryCache lock in single-node deployments).
+ */
+export async function withDistributedLock<T>(
+  key: string,
+  ttlSeconds: number,
+  work: () => Promise<T>,
+  opts: { waitMs?: number; retryDelayMs?: number } = {},
+): Promise<T> {
+  const cache = getCache()
+  const token = crypto.randomBytes(12).toString('hex')
+  const waitMs = Math.max(0, opts.waitMs ?? 5000)
+  const retryDelayMs = Math.max(10, opts.retryDelayMs ?? 25)
+  const deadline = Date.now() + waitMs
+
+  let acquired = false
+  while (!acquired) {
+    acquired = await cache.setNx(key, token, ttlSeconds)
+    if (acquired) break
+    if (Date.now() >= deadline) {
+      throw new Error(`Distributed lock timeout for ${key}`)
+    }
+    await new Promise((r) => setTimeout(r, retryDelayMs))
+  }
+
+  try {
+    return await work()
+  } finally {
+    await cache.releaseLock(key, token).catch(() => {})
   }
 }
 

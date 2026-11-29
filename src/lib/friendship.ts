@@ -22,6 +22,7 @@
  */
 
 import { db } from '@/lib/db'
+import { withDistributedLock } from '@/lib/cache'
 import { revokeGrantsBetweenUsers } from '@/lib/file-access'
 
 export type FriendshipStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'BLOCKED'
@@ -151,7 +152,9 @@ export function pairKey(a: string, b: string): string {
 async function withPairLock<T>(a: string, b: string, work: () => Promise<T>): Promise<T> {
   const key = pairKey(a, b)
   const previous = pairLocks.get(key) ?? Promise.resolve()
-  const run = previous.catch(() => undefined).then(work)
+  const run = previous
+    .catch(() => undefined)
+    .then(() => withDistributedLock(`fc:pair-lock:${key}`, 10, work, { waitMs: 5000, retryDelayMs: 25 }))
   const tail = run.catch(() => undefined)
   pairLocks.set(key, tail)
   try {
