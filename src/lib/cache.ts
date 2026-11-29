@@ -113,6 +113,10 @@ export class MemoryCache implements CacheProvider {
 const RELEASE_LOCK_LUA =
   'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end'
 
+// Atomic fixed-window INCR + EXPIRE that also self-heals keys missing a TTL (TTL == -1).
+const INCR_EXPIRE_LUA =
+  'local c = redis.call("INCR", KEYS[1]) if c == 1 or redis.call("TTL", KEYS[1]) == -1 then redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1])) end return c'
+
 class RedisCache implements CacheProvider {
   private client: {
     status?: string
@@ -207,9 +211,11 @@ class RedisCache implements CacheProvider {
   }
   async incr(key: string, ttlSeconds?: number): Promise<number> {
     await this.ensureReady()
-    const count = await this.client.incr(key)
-    if (count === 1 && ttlSeconds) await this.client.expire(key, ttlSeconds)
-    return count
+    if (ttlSeconds && ttlSeconds > 0) {
+      const res = await this.client.eval(INCR_EXPIRE_LUA, 1, key, Math.max(1, Math.ceil(ttlSeconds)))
+      return Number(res)
+    }
+    return this.client.incr(key)
   }
 
   async setNx(key: string, value: string, ttlSeconds: number): Promise<boolean> {

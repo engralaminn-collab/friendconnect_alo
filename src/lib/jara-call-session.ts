@@ -20,8 +20,17 @@ import {
   publicAIIdentity,
   type AIIdentity,
 } from './ai-identity'
-import { aiChatWithMetadata } from './ai'
+import {
+  aiChatStream,
+  aiChatWithMetadata,
+  aiVisionChat,
+  AIInputRejectedError,
+  getVisionCapability,
+  validateVisionImageDataUrl,
+  type VisionCapability,
+} from './ai'
 import { probeVoiceProviders, synthesizeSpeech, transcribeAudio } from './jara-voice-providers'
+import { JARA_ID } from './jara'
 
 export type JaraMediaState =
   | 'inviting'
@@ -73,6 +82,7 @@ export interface JaraMediaSessionSnapshot {
     jaraParticipantIdentity: string
   }
   providers: ReturnType<typeof probeVoiceProviders>
+  vision: VisionCapability
   createdAt: string
   lastActivityAt: string
   silenceTimeoutSec: number
@@ -140,6 +150,7 @@ function avg(nums: number[]): number {
 
 function snapshotOf(s: InternalSession): JaraMediaSessionSnapshot {
   const providers = probeVoiceProviders()
+  const vision = getVisionCapability('private')
   return {
     sessionId: s.sessionId,
     userId: s.userId,
@@ -157,6 +168,7 @@ function snapshotOf(s: InternalSession): JaraMediaSessionSnapshot {
       jaraParticipantIdentity: 'jara-ai-participant',
     },
     providers,
+    vision,
     createdAt: s.createdAt.toISOString(),
     lastActivityAt: s.lastActivityAt.toISOString(),
     silenceTimeoutSec: s.silenceTimeoutSec,
@@ -316,6 +328,10 @@ export async function processJaraCallTurn(params: {
   audioMimeType?: string
   transcript?: string
   language?: string
+  imageDataUrl?: string | null
+  presentationMode?: boolean
+  onStt?: (text: string, sttProvider: 'whisper' | 'client-transcript', sttMs: number) => void
+  onToken?: (delta: string) => void
 }): Promise<{
   session: JaraMediaSessionSnapshot
   userText: string
@@ -323,6 +339,10 @@ export async function processJaraCallTurn(params: {
   audioBase64: string | null
   audioMimeType: string
   ttsProvider: 'piper' | 'browser-fallback'
+  usedVision: boolean
+  visionConfigured: boolean
+  visionPermitted: boolean
+  visionBlockedReason: string | null
   turnMetrics: JaraTurnMetrics
 }> {
   const s = getOwnedSession(params.sessionId, params.userId)
@@ -331,6 +351,15 @@ export async function processJaraCallTurn(params: {
   }
   if (!s.consent.transcription) {
     throw Object.assign(new Error('Transcription consent was not granted'), { status: 403 })
+  }
+
+  let validatedImageUrl: string | null = null
+  if (params.imageDataUrl && params.imageDataUrl.trim()) {
+    const check = validateVisionImageDataUrl(params.imageDataUrl)
+    if (!check.ok) {
+      throw Object.assign(new Error(check.error), { status: 400 })
+    }
+    validatedImageUrl = check.dataUrl
   }
 
   if (s.activeAbort) {
@@ -362,6 +391,7 @@ export async function processJaraCallTurn(params: {
     if (!userText) {
       throw Object.assign(new Error('No speech or transcript detected'), { status: 400 })
     }
+    params.onStt?.(userText, sttProvider, sttMs)
     if (abort.signal.aborted) {
       throw Object.assign(new Error('Turn interrupted by user'), { status: 499 })
     }
@@ -369,17 +399,69 @@ export async function processJaraCallTurn(params: {
     s.state = 'thinking'
     const llmStart = Date.now()
     const recentHistory = s.history.slice(-10)
-    const aiRes = await aiChatWithMetadata(
-      [...recentHistory, { role: 'user', content: userText.slice(0, 1500) }],
-      CALL_SYSTEM_PROMPT,
-      { dataClass: 'private' },
-    )
+    const callMessages = [...recentHistory, { role: 'user' as const, content: userText.slice(0, 1500) }]
+
+    const presentationNote =
+      s.callType === 'video' && params.presentationMode
+        ? ' This is a full-body office presentation video call where the caller is positioned at presentation distance in formal office attire.'
+        : ''
+    const visionCap = getVisionCapability('private')
+    const visionActivePrompt = `${CALL_SYSTEM_PROMPT}${presentationNote} A live consented camera frame is attached. Comment ONLY on what is genuinely visible (appearance, hairstyle, formal attire, posture, framing, lighting) warmly and respectfully without inventing unseen details.`
+    const honestNoVisionPrompt = `${CALL_SYSTEM_PROMPT}${presentationNote}${
+      validatedImageUrl
+        ? ` IMPORTANT HONESTY RULE: Live visual analysis is NOT active (${visionCap.blockedReason || 'vision model unavailable'}). You CANNOT see their camera frame, hairstyle, outfit, or appearance right now — state that honestly and never guess what they look like.`
+        : ''
+    }`
+
+    let replyText = ''
+    let providerName = 'ai-gateway'
+    let usedVision = false
+
+    if (validatedImageUrl && visionCap.configured && visionCap.permitted) {
+      try {
+        const vr = await aiVisionChat(callMessages, validatedImageUrl, visionActivePrompt, {
+          dataClass: 'private',
+          signal: abort.signal,
+        })
+        replyText = vr.content.trim()
+        providerName = vr.provider
+        usedVision = vr.usedVision
+        if (replyText) params.onToken?.(replyText)
+      } catch (err) {
+        if (err instanceof AIInputRejectedError) {
+          throw Object.assign(err, { status: 400 })
+        }
+        if (abort.signal.aborted) {
+          throw Object.assign(new Error('Turn interrupted by user'), { status: 499 })
+        }
+        // Vision failed: switch cleanly to honest no-vision text completion
+        const fallback = params.onToken
+          ? await aiChatStream(callMessages, honestNoVisionPrompt, {
+              dataClass: 'private',
+              onToken: params.onToken,
+              signal: abort.signal,
+            })
+          : await aiChatWithMetadata(callMessages, honestNoVisionPrompt, { dataClass: 'private' })
+        replyText = fallback.content.trim()
+        providerName = fallback.provider
+      }
+    } else {
+      const aiRes = params.onToken
+        ? await aiChatStream(callMessages, honestNoVisionPrompt, {
+            dataClass: 'private',
+            onToken: params.onToken,
+            signal: abort.signal,
+          })
+        : await aiChatWithMetadata(callMessages, honestNoVisionPrompt, { dataClass: 'private' })
+      replyText = aiRes.content.trim()
+      providerName = aiRes.provider
+    }
+
     const llmMs = Date.now() - llmStart
     if (abort.signal.aborted) {
       throw Object.assign(new Error('Turn interrupted by user'), { status: 499 })
     }
 
-    const replyText = aiRes.content.trim()
     s.state = 'speaking'
     const tts = await synthesizeSpeech(replyText, {
       language: params.language,
@@ -393,13 +475,41 @@ export async function processJaraCallTurn(params: {
     s.history.push({ role: 'user', content: userText }, { role: 'assistant', content: replyText })
     if (s.history.length > 20) s.history = s.history.slice(-20)
 
+    // Persist transcript ONLY when the user explicitly opted into transcript retention.
+    // Camera frames are NEVER stored in the database.
+    if (s.consent.retainTranscript) {
+      try {
+        const { typedDb } = await import('./db-typed')
+        await typedDb.message.create({
+          data: {
+            senderId: s.userId,
+            receiverId: JARA_ID,
+            content: userText.slice(0, 5000),
+            type: 'text',
+            status: 'SENT',
+          },
+        })
+        await typedDb.message.create({
+          data: {
+            senderId: JARA_ID,
+            receiverId: s.userId,
+            content: replyText.slice(0, 5000),
+            type: 'text',
+            status: 'SENT',
+          },
+        })
+      } catch {
+        // Non-fatal in DB-less unit test environments
+      }
+    }
+
     const turnMetrics: JaraTurnMetrics = {
       turnIndex: s.turns.length + 1,
       sttMs,
       llmMs,
       firstAudioMs: tts.firstAudioMs,
       totalMs: Date.now() - turnStart,
-      provider: aiRes.provider,
+      provider: providerName,
       sttProvider,
       ttsProvider: tts.provider,
       interrupted: false,
@@ -415,8 +525,18 @@ export async function processJaraCallTurn(params: {
       audioBase64: tts.audio ? tts.audio.toString('base64') : null,
       audioMimeType: tts.mimeType,
       ttsProvider: tts.provider,
+      usedVision,
+      visionConfigured: visionCap.configured,
+      visionPermitted: visionCap.permitted,
+      visionBlockedReason: visionCap.blockedReason,
       turnMetrics,
     }
+  } catch (err: any) {
+    if (sessions.get(params.sessionId)?.state !== 'ended') s.state = 'listening'
+    if (err instanceof AIInputRejectedError) {
+      throw Object.assign(err, { status: 400 })
+    }
+    throw err
   } finally {
     if (s.activeAbort === abort) s.activeAbort = null
   }

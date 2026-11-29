@@ -20,6 +20,7 @@ import {
   ALLOWED_CHECK_SCRIPTS,
   getKillSwitchState,
   isStrictSuperAdmin,
+  redactSecrets,
   type EngineeringActor,
   type EngineeringAgentToolName,
 } from './policy'
@@ -143,6 +144,27 @@ export async function runSuperAdminAgentCommand(
   sourceRef?: string,
 ): Promise<AgentCommandOutcome> {
   if (!isStrictSuperAdmin(actor)) {
+    try {
+      await typedDb.auditLog.create({
+        data: {
+          userId: null,
+          action: `eng_agent.${source}.denied`,
+          entity: 'engineering_agent',
+          entityId: (sourceRef || actor?.id || 'anonymous').slice(0, 120),
+          meta: redactSecrets(
+            JSON.stringify({
+              source,
+              actorId: actor?.id || null,
+              role: actor?.role || null,
+              isAI: Boolean(actor?.isAI),
+              reason: 'not_strict_superadmin',
+            }),
+          ).slice(0, 1000),
+        },
+      })
+    } catch {
+      // Non-fatal in DB-less test environments
+    }
     return {
       ok: false,
       authorized: false,
@@ -156,7 +178,7 @@ export async function runSuperAdminAgentCommand(
     return { ok: true, authorized: true, reply: formatAgentHelpText() }
   }
   if (parsed.kind === 'invalid') {
-    return { ok: false, authorized: true, reply: `⚠️ ${parsed.error}` }
+    return { ok: false, authorized: true, reply: `⚠️ ${redactSecrets(parsed.error)}` }
   }
 
   try {
@@ -166,38 +188,45 @@ export async function runSuperAdminAgentCommand(
     })
 
     if (source === 'sms_webhook') {
-      await typedDb.auditLog
-        .create({
+      try {
+        await typedDb.auditLog.create({
           data: {
             userId: actor!.id,
             action: `eng_agent.sms_bridge.${parsed.tool}`,
             entity: 'engineering_agent',
-            entityId: sourceRef || 'sms',
-            meta: JSON.stringify({
-              source,
-              from: sourceRef ? sourceRef.slice(0, 24) : null,
-              tool: parsed.tool,
-              ok: res.ok,
-            }),
+            entityId: (sourceRef || 'sms').slice(0, 120),
+            meta: redactSecrets(
+              JSON.stringify({
+                source,
+                from: sourceRef ? sourceRef.slice(0, 24) : null,
+                tool: parsed.tool,
+                ok: res.ok,
+              }),
+            ).slice(0, 1000),
           },
         })
-        .catch(() => {})
+      } catch {
+        // Non-fatal in DB-less test environments
+      }
     }
 
-    const preview = formatToolResultForSms(parsed.tool, res.data)
+    const preview = redactSecrets(formatToolResultForSms(parsed.tool, res.data))
     return {
       ok: true,
       authorized: true,
       tool: parsed.tool,
       result: res.data,
-      reply: `✅ Coding Agent [${parsed.tool}] (${res.auditId ? `audit ${res.auditId.slice(0, 8)}` : 'audited'}):\n${preview}`,
+      reply: redactSecrets(
+        `✅ Coding Agent [${parsed.tool}] (${res.auditId ? `audit ${res.auditId.slice(0, 8)}` : 'audited'}):\n${preview}`,
+      ),
     }
   } catch (err: any) {
+    const safeError = redactSecrets(String(err?.message || 'Error')).slice(0, 300)
     return {
       ok: false,
       authorized: true,
       tool: parsed.tool,
-      reply: `⚠️ Coding Agent [${parsed.tool}] blocked/failed: ${err?.message || 'Error'}`,
+      reply: `⚠️ Coding Agent [${parsed.tool}] blocked/failed: ${safeError}`,
     }
   }
 }

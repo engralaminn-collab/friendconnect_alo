@@ -44,9 +44,14 @@ export function PWAInstallPrompt() {
     setPlatform(detectPlatform())
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
-        // Non-HTTPS non-localhost contexts cannot register SW; fallback instructions still work.
-      })
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then((reg) => {
+          reg.update().catch(() => {})
+        })
+        .catch(() => {
+          // Non-HTTPS non-localhost contexts cannot register SW; fallback instructions still work.
+        })
     }
 
     if (isStandaloneMode()) {
@@ -57,6 +62,12 @@ export function PWAInstallPrompt() {
     const onBeforeInstall = (e: Event) => {
       e.preventDefault()
       setDeferred(e as BeforeInstallPromptEvent)
+      // Browser only fires beforeinstallprompt when the PWA is not currently installed;
+      // clear any stale installed marker so re-install works smoothly after uninstall.
+      setInstalled(false)
+      try {
+        localStorage.removeItem(INSTALLED_KEY)
+      } catch {}
     }
     const onAppInstalled = () => {
       setInstalled(true)

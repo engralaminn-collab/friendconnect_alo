@@ -34,7 +34,7 @@ test('PWA manifest, service worker, layout, and post-login install prompt are pr
   assert.match(layout, /apple:\s*\[\{\s*url:\s*"\/friendconnect-icon-192\.png"/)
 
   const promptSrc = fs.readFileSync(path.join(ROOT, 'src/components/PWAInstallPrompt.tsx'), 'utf8')
-  assert.match(promptSrc, /navigator\.serviceWorker\.register\(["']\/sw\.js["']/)
+  assert.match(promptSrc, /navigator\.serviceWorker[\s\S]*?\.register\(["']\/sw\.js["']/)
   assert.match(promptSrc, /status !== ["']authenticated["']/)
   assert.match(promptSrc, /beforeinstallprompt/)
 })

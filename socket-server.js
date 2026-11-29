@@ -207,11 +207,13 @@ const socketUserMap = new Map()
 const inCall = new Set()
 const localRateBuckets = new Map()
 
+const SOCKET_INCR_EXPIRE_LUA =
+  'local c = redis.call("INCR", KEYS[1]) if c == 1 or redis.call("TTL", KEYS[1]) == -1 then redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1])) end return c'
+
 async function allowLimit(key, max, windowSeconds) {
   if (rateRedis) {
     try {
-      const count = await rateRedis.incr(key)
-      if (count === 1) await rateRedis.expire(key, windowSeconds)
+      const count = Number(await rateRedis.eval(SOCKET_INCR_EXPIRE_LUA, 1, key, Math.max(1, Math.ceil(windowSeconds))))
       return count <= max
     } catch {
       console.warn('[socket] shared rate-limit store unavailable; using process-local limit')
@@ -1240,12 +1242,17 @@ async function runJobs() {
       take: 50,
     })
     for (const r of reminders) {
+      // Atomic conditional claim prevents duplicate reminder notifications across overlapping ticks/replicas.
+      const claimed = await prisma.messageReminder.updateMany({
+        where: { id: r.id, notified: false },
+        data: { notified: true },
+      }).catch(() => ({ count: 0 }))
+      if (!claimed.count) continue
       await notifyUser(r.userId, {
         type: 'reminder',
         title: 'Message reminder',
         body: r.message?.content?.slice(0, 80) || 'You asked to be reminded about a message',
       })
-      await prisma.messageReminder.update({ where: { id: r.id }, data: { notified: true } })
     }
   } catch (e) {
     console.warn('[jobs] reminders', e.message)

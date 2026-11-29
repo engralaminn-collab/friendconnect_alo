@@ -9,6 +9,43 @@ import {
   updateJaraCallControl,
 } from '@/lib/jara-call-session'
 
+function sseResponse(
+  run: (emit: (event: string, data: unknown) => void) => Promise<void>,
+): Response {
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const emit = (event: string, data: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+        } catch {
+          // Client closed connection
+        }
+      }
+      try {
+        await run(emit)
+      } catch (err: any) {
+        emit('error', {
+          error: err?.message || 'Call turn failed',
+          status: typeof err?.status === 'number' ? err.status : 500,
+        })
+      } finally {
+        try {
+          controller.close()
+        } catch {}
+      }
+    },
+  })
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+      Connection: 'keep-alive',
+    },
+  })
+}
+
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ sessionId: string }> }) {
   try {
     const me = await getSessionUser()
@@ -28,18 +65,47 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ses
     if (!me) return errorJson('Unauthorized', 401)
     const { sessionId } = await params
     const ct = req.headers.get('content-type') || ''
+    const url = new URL(req.url)
+    const wantsStream =
+      url.searchParams.get('stream') === '1' ||
+      (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream')
 
     if (ct.includes('multipart/form-data')) {
       const form = await req.formData()
       const audio = form.get('audio')
       const transcript = typeof form.get('transcript') === 'string' ? String(form.get('transcript')) : undefined
       const language = typeof form.get('language') === 'string' ? String(form.get('language')) : undefined
+      const imageDataUrl =
+        typeof form.get('imageDataUrl') === 'string' && String(form.get('imageDataUrl')).trim()
+          ? String(form.get('imageDataUrl')).trim()
+          : undefined
+      const presentationMode = form.get('presentationMode') === 'true'
+      const formStream = wantsStream || form.get('stream') === 'true'
       let audioBytes: Uint8Array | undefined
       let audioMimeType: string | undefined
       if (audio instanceof Blob) {
         audioBytes = new Uint8Array(await audio.arrayBuffer())
         audioMimeType = audio.type || 'audio/webm'
       }
+
+      if (formStream) {
+        return sseResponse(async (emit) => {
+          const result = await processJaraCallTurn({
+            sessionId,
+            userId: me.id,
+            audioBytes,
+            audioMimeType,
+            transcript,
+            language,
+            imageDataUrl,
+            presentationMode,
+            onStt: (text, sttProvider, sttMs) => emit('stt', { text, sttProvider, sttMs }),
+            onToken: (delta) => emit('token', { delta }),
+          })
+          emit('done', result)
+        })
+      }
+
       const result = await processJaraCallTurn({
         sessionId,
         userId: me.id,
@@ -47,6 +113,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ses
         audioMimeType,
         transcript,
         language,
+        imageDataUrl,
+        presentationMode,
       })
       return json(result)
     }
@@ -55,6 +123,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ses
       action?: 'turn' | 'interrupt' | 'mute' | 'unmute' | 'reconnect' | 'silence_timeout' | 'end'
       transcript?: string
       language?: string
+      imageDataUrl?: string
+      presentationMode?: boolean
+      stream?: boolean
     } | null
     if (!body?.action) return errorJson('Missing action', 400)
 
@@ -62,12 +133,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ses
       return json({ session: interruptJaraCall(sessionId, me.id) })
     }
     if (body.action === 'turn') {
-      const result = await processJaraCallTurn({
+      const turnInput = {
         sessionId,
         userId: me.id,
         transcript: body.transcript,
         language: body.language,
-      })
+        imageDataUrl: typeof body.imageDataUrl === 'string' ? body.imageDataUrl : undefined,
+        presentationMode: Boolean(body.presentationMode),
+      }
+      if (wantsStream || body.stream === true) {
+        return sseResponse(async (emit) => {
+          const result = await processJaraCallTurn({
+            ...turnInput,
+            onStt: (text, sttProvider, sttMs) => emit('stt', { text, sttProvider, sttMs }),
+            onToken: (delta) => emit('token', { delta }),
+          })
+          emit('done', result)
+        })
+      }
+      const result = await processJaraCallTurn(turnInput)
       return json(result)
     }
     if (['mute', 'unmute', 'reconnect', 'silence_timeout', 'end'].includes(body.action)) {

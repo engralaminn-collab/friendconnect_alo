@@ -160,7 +160,7 @@ export function resolveSafeRepoPath(relPath: string, opts: { mustExist?: boolean
 export function redactSecrets(text: string): string {
   let out = text
   for (const re of SECRET_VALUE_PATTERNS) {
-    out = out.replace(re, (_m, g1, g2) => (g2 ? `${g1}[REDACTED]` : '[REDACTED]'))
+    out = out.replace(re, (_m, g1, g2) => (typeof g2 === 'string' ? `${g1}[REDACTED]` : '[REDACTED]'))
   }
   return out
 }

@@ -4,7 +4,7 @@ import { errorJson, json } from '@/lib/serialize'
 import { featureGateFailure } from '@/lib/jara-route-guards'
 import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
-import { aiChat, aiVisionChat, getVisionCapability, isAIConfigured, validateVisionImageDataUrl } from '@/lib/ai'
+import { aiChat, aiVisionChat, AIInputRejectedError, getVisionCapability, isAIConfigured, validateVisionImageDataUrl } from '@/lib/ai'
 import { buildJaraConversationContext } from '@/lib/ai-input'
 import { assertJaraEnabled } from '@/lib/jara-admin'
 import { rateLimit } from '@/lib/cache'
@@ -107,33 +107,31 @@ export async function POST(req: NextRequest) {
   } catch {}
   if (!jaraConfig) jaraConfig = { ...JARA_DEFAULT_CONFIG, version: 1 }
 
-  const visionCap = getVisionCapability()
+  const visionCap = getVisionCapability('private')
   const presentationGuidance = callMode === 'video'
     ? (presentationMode
         ? ' This is a live full-body office presentation video call where the user has placed their camera at presentation distance so they can be seen head-to-toe in formal office attire. Speak naturally and respectfully like a professional colleague/coach.'
         : ' This is a live video call with Jara.')
     : ''
-  const visionGuidance = imageDataUrl
-    ? (visionCap.configured
-        ? ' A live consented camera frame from the user is attached. Directly observe what is genuinely visible in the frame (appearance, hairstyle, formal office attire, posture, framing, lighting) and give warm, respectful, constructive, conversational feedback in the user’s language (Bangla, English, or Banglish). Never invent visual details you cannot clearly see.'
-        : ' The user enabled their live camera, but no multimodal vision model is configured on this server yet (set OLLAMA_VISION_MODEL=llama3.2-vision or an external vision model with AI_ALLOW_EXTERNAL_PRIVATE_CONTENT=true). Be transparent that you cannot see their camera frame right now while still answering helpfully.')
-    : ''
-
-  const systemPrompt = `${buildJaraSystemPrompt(jaraConfig, 'voice')}${presentationGuidance}${visionGuidance} Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
+  const basePrompt = `${buildJaraSystemPrompt(jaraConfig, 'voice')}${presentationGuidance}`
+  const visionActivePrompt = `${basePrompt} A live consented camera frame from the user is attached. Directly observe ONLY what is genuinely visible in the frame (appearance, hairstyle, formal office attire, posture, framing, lighting) and give warm, respectful, constructive, conversational feedback in the user's language (Bangla, English, or Banglish). Never invent visual details you cannot clearly see. Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
+  const noVisionHonestPrompt = `${basePrompt}${imageDataUrl ? ` IMPORTANT HONESTY RULE: The user shared their camera, but live visual analysis is NOT active on this turn (${visionCap.blockedReason || 'vision model unavailable'}). You CANNOT see their camera frame, hairstyle, outfit, or appearance right now. State this clearly and honestly, never guess or pretend to see what they look like, while still helping conversationally.` : ''} Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
 
   try {
     let reply = ''
     let usedVision = false
-    if (imageDataUrl && visionCap.configured) {
+    if (imageDataUrl && visionCap.configured && visionCap.permitted) {
       try {
-        const vr = await aiVisionChat(context, imageDataUrl, systemPrompt)
+        const vr = await aiVisionChat(context, imageDataUrl, visionActivePrompt, { dataClass: 'private' })
         reply = vr.content
         usedVision = vr.usedVision
-      } catch {
-        reply = await aiChat(context, systemPrompt)
+      } catch (err) {
+        if (err instanceof AIInputRejectedError) throw err
+        // Vision failed at runtime: switch to the honest no-vision prompt so Jara never pretends to see!
+        reply = await aiChat(context, noVisionHonestPrompt, { dataClass: 'private' })
       }
     } else {
-      reply = await aiChat(context, systemPrompt)
+      reply = await aiChat(context, noVisionHonestPrompt, { dataClass: 'private' })
     }
     try {
       await typedDb.message.create({
@@ -170,9 +168,15 @@ export async function POST(req: NextRequest) {
       callMode,
       usedVision,
       visionConfigured: visionCap.configured,
+      visionPermitted: visionCap.permitted,
+      visionBlockedReason: visionCap.blockedReason,
       ...(audioBase64 ? { audioBase64, audioMimeType, ttsProvider } : {}),
     })
-  } catch {
+  } catch (err: any) {
+    if (err instanceof AIInputRejectedError) {
+      const rejectedReason = String(err.message || 'Input blocked by guardrails').slice(0, 300)
+      return errorJson(rejectedReason, 400, 'AI_INPUT_REJECTED')
+    }
     return errorJson('Jara language model is temporarily unavailable', 502)
   }
 }

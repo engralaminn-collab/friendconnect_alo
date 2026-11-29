@@ -144,11 +144,30 @@ export async function canRetrieveDocument(
     const grant = await database.fileAccess
       .findUnique({
         where: { fileUrl_userId: { fileUrl: doc.fileUrl, userId: actorUserId } },
-        select: { id: true, expiresAt: true },
+        select: { id: true, expiresAt: true, source: true },
       })
       .catch(() => null)
     if (!grant) return false
     if (grant.expiresAt && new Date(grant.expiresAt).getTime() <= Date.now()) return false
+
+    // Peer-shared documents (e.g. friend/story/message grants) also require an
+    // active ACCEPTED friendship so unfriending immediately revokes RAG retrieval.
+    const source = String(grant.source || '').toLowerCase()
+    if (source !== 'group' && source !== 'profile_public' && source !== 'explicit') {
+      const friendship = await database.friendship
+        .findFirst({
+          where: {
+            status: 'ACCEPTED',
+            OR: [
+              { requesterId: actorUserId, receiverId: doc.ownerId },
+              { requesterId: doc.ownerId, receiverId: actorUserId },
+            ],
+          },
+          select: { id: true },
+        })
+        .catch(() => null)
+      if (!friendship) return false
+    }
     return true
   }
 

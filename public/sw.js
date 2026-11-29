@@ -32,10 +32,12 @@ self.addEventListener('fetch', (e) => {
     return
   }
 
-  // Never cache API calls, realtime transport, or private authenticated uploads.
+  // Never cache API calls, auth endpoints, realtime transport, or private authenticated uploads.
   if (
     url.origin !== self.location.origin ||
+    url.pathname === '/api' ||
     url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/auth/') ||
     url.pathname.startsWith('/socket.io') ||
     url.pathname.startsWith('/uploads/')
   ) {
@@ -43,12 +45,14 @@ self.addEventListener('fetch', (e) => {
   }
 
   // Network-first for HTML navigations so auth/session state is always fresh,
-  // with app-shell fallback when offline.
+  // with app-shell fallback when offline. Never cache responses with Set-Cookie or no-store.
   if (req.mode === 'navigate') {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && res.type === 'basic') {
+          const cc = (res.headers.get('cache-control') || '').toLowerCase()
+          const hasCookie = res.headers.has('set-cookie')
+          if (res.ok && res.type === 'basic' && !hasCookie && !cc.includes('no-store') && !cc.includes('private')) {
             const copy = res.clone()
             caches.open(CACHE).then((c) => c.put('/', copy)).catch(() => {})
           }

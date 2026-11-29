@@ -6,12 +6,40 @@ import { Input } from "@/components/ui/input"
 import {
   Mic, MicOff, PhoneOff, Volume2, Loader2, AlertCircle, Waves,
   Video, VideoOff, Camera, Sparkles, Maximize2, Send, RefreshCw,
+  Square, Hand, Radio,
 } from "lucide-react"
 import { JaraAvatar } from "./JaraAvatar"
 import { JaraOfficeAvatar } from "./JaraOfficeAvatar"
 import { toast } from "sonner"
 
-type CallState = "idle" | "requesting" | "active" | "ended" | "error"
+type CallState = "idle" | "requesting" | "active" | "reconnecting" | "ended" | "error"
+type JaraMood = "idle" | "listening" | "speaking" | "thinking" | "interrupted"
+
+interface CallProviderSnapshot {
+  stt: { provider: "whisper" | "browser-fallback"; configured: boolean; local: boolean }
+  tts: { provider: "piper" | "browser-fallback"; configured: boolean; local: boolean }
+  livekit: { configured: boolean }
+}
+
+interface CallVisionSnapshot {
+  configured: boolean
+  permitted: boolean
+  localFirst: boolean
+  provider: string | null
+  model: string | null
+  blockedReason: string | null
+}
+
+interface CallSessionInfo {
+  sessionId: string
+  callType: "audio" | "video"
+  state: string
+  aiIdentity?: { displayName?: string; isAI?: boolean; label?: string }
+  providers?: CallProviderSnapshot
+  vision?: CallVisionSnapshot
+  livekit?: { configured: boolean; roomName: string | null }
+  metrics?: { avgSttMs: number; avgLlmMs: number; avgFirstAudioMs: number; avgTotalMs: number }
+}
 
 interface JaraVoiceCallProps {
   config: any
@@ -28,27 +56,50 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   const [cameraOn, setCameraOn] = useState(initialMode === "video")
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user")
   const [presentationGuide, setPresentationGuide] = useState(initialMode === "video")
+  const [transcriptionConsent, setTranscriptionConsent] = useState(true)
+  const [retainTranscript, setRetainTranscript] = useState(true)
   const [visionConsent, setVisionConsent] = useState(initialMode === "video")
   const [lowResourceAvatar, setLowResourceAvatar] = useState(false)
   const [framing, setFraming] = useState<"full-body" | "upper-body">("full-body")
-  const [jaraMood, setJaraMood] = useState<"idle" | "listening" | "speaking" | "thinking">("idle")
+  const [jaraMood, setJaraMood] = useState<JaraMood>("idle")
   const [speakingLevel, setSpeakingLevel] = useState(0)
   const [transcript, setTranscript] = useState("")
+  const [streamingReply, setStreamingReply] = useState("")
   const [interim, setInterim] = useState("")
   const [typedInput, setTypedInput] = useState("")
   const [srAvailable, setSrAvailable] = useState(true)
+  const [recordingTurn, setRecordingTurn] = useState(false)
+  const [sessionInfo, setSessionInfo] = useState<CallSessionInfo | null>(null)
+  const [lastTurnMetrics, setLastTurnMetrics] = useState<{
+    sttMs: number
+    llmMs: number
+    totalMs: number
+    sttProvider: string
+    ttsProvider: string
+    usedVision: boolean
+  } | null>(null)
+  const [connectionWarning, setConnectionWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const sessionIdRef = useRef<string | null>(null)
+  const turnAbortRef = useRef<AbortController | null>(null)
   const recognitionRef = useRef<any>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordedChunksRef = useRef<Blob[]>([])
   const synthRef = useRef<SpeechSynthesisUtterance | null>(null)
   const listeningRef = useRef(true)
-  const historyRef = useRef<{ role: string; content: string }[]>([])
+  const historyRef = useRef<{ role: string; content: string; audioBase64?: string; audioMimeType?: string }[]>([])
   const speakingRef = useRef(false)
   const analyserRef = useRef<AnalyserNode | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const mutedRef = useRef(false)
+
+  useEffect(() => {
+    mutedRef.current = muted
+  }, [muted])
 
   const captureCameraFrame = useCallback((): string | null => {
     if (!cameraOn || !visionConsent || !videoRef.current) return null
@@ -70,22 +121,28 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
     }
   }, [cameraOn, visionConsent])
 
-  const speak = useCallback(async (text: string, audioBase64?: string, audioMimeType?: string) => {
-    if (!text && !audioBase64) return
+  const stopAudioPlayback = useCallback(() => {
     if (audioRef.current) {
       try { audioRef.current.pause() } catch {}
       audioRef.current = null
     }
     if (typeof window !== "undefined" && window.speechSynthesis?.speaking) {
-      window.speechSynthesis.cancel()
+      try { window.speechSynthesis.cancel() } catch {}
     }
+    setSpeakingLevel(0)
+    speakingRef.current = false
+  }, [])
 
+  const speak = useCallback(async (text: string, audioBase64?: string | null, audioMimeType?: string) => {
+    if (!text && !audioBase64) return
+    stopAudioPlayback()
     setJaraMood("speaking")
     speakingRef.current = true
 
+    // Prefer real server-generated Piper TTS audio when returned by the call session
     if (audioBase64) {
       try {
-        const audio = new Audio(`data:${audioMimeType || "audio/mpeg"};base64,${audioBase64}`)
+        const audio = new Audio(`data:${audioMimeType || "audio/wav"};base64,${audioBase64}`)
         audioRef.current = audio
         let rafId = 0
         let audioCtx: AudioContext | null = null
@@ -108,14 +165,14 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           rafId = requestAnimationFrame(tick)
         } catch {}
 
-        const cleanup = (nextMood: "listening" | "idle") => {
+        const cleanup = (nextMood: JaraMood) => {
           if (rafId) cancelAnimationFrame(rafId)
           if (audioCtx) audioCtx.close().catch(() => {})
           audioRef.current = null
           setSpeakingLevel(0)
           setJaraMood(nextMood)
           speakingRef.current = false
-          if (nextMood === "listening") {
+          if (nextMood === "listening" && !mutedRef.current) {
             try { recognitionRef.current?.start() } catch {}
           }
         }
@@ -124,7 +181,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         await audio.play()
         return
       } catch {
-        // Fallback to browser speechSynthesis
+        // Browser autoplay or decode failed; degrade transparently to browser SpeechSynthesis
       }
     }
 
@@ -165,7 +222,9 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
       setSpeakingLevel(0)
       setJaraMood("listening")
       speakingRef.current = false
-      try { recognitionRef.current?.start() } catch {}
+      if (!mutedRef.current) {
+        try { recognitionRef.current?.start() } catch {}
+      }
     }
     utter.onerror = () => {
       clearInterval(lvlInterval)
@@ -176,42 +235,204 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
 
     synthRef.current = utter
     window.speechSynthesis.speak(utter)
-  }, [config])
+  }, [config, stopAudioPlayback])
 
-  const sendToJara = useCallback(async (text: string, forceSnapshot = false) => {
-    if (!text.trim()) return
-    onTranscript?.(text, true)
-    historyRef.current.push({ role: "user", content: text })
-    setJaraMood("thinking")
-
-    const imageDataUrl = (forceSnapshot || (callMode === "video" && cameraOn && visionConsent))
-      ? captureCameraFrame()
-      : null
-
-    try {
-      const res = await fetch("/api/jara/voice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          transcript: text,
-          callMode,
-          presentationMode: callMode === "video" && presentationGuide,
-          ...(imageDataUrl ? { imageDataUrl } : {}),
-        }),
-      })
-      const data = await res.json()
-      if (res.ok && data.reply) {
-        historyRef.current.push({ role: "assistant", content: data.reply })
-        onTranscript?.(data.reply, false)
-        await speak(data.reply, data.audioBase64, data.audioMimeType)
-      } else {
-        throw new Error(data.error || "Voice reply failed")
-      }
-    } catch (e: any) {
-      setJaraMood("idle")
-      toast.error(e.message || "Voice request failed")
+  const sendInterrupt = useCallback(async () => {
+    stopAudioPlayback()
+    if (turnAbortRef.current) {
+      turnAbortRef.current.abort()
+      turnAbortRef.current = null
     }
-  }, [speak, onTranscript, callMode, cameraOn, visionConsent, presentationGuide, captureCameraFrame])
+    setJaraMood("interrupted")
+    setStreamingReply("")
+    const sid = sessionIdRef.current
+    if (sid) {
+      try {
+        await fetch(`/api/jara/call/${encodeURIComponent(sid)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "interrupt" }),
+        })
+      } catch {}
+    }
+    setTimeout(() => {
+      setJaraMood((prev) => (prev === "interrupted" ? "listening" : prev))
+    }, 650)
+  }, [stopAudioPlayback])
+
+  /**
+   * Execute a real governed Jara media call turn against `/api/jara/call/[sessionId]`
+   * supporting BOTH real audio Blob upload (Whisper STT) and transcript text,
+   * optional consented video-frame vision, SSE streaming token deltas, and Piper TTS playback.
+   */
+  const executeCallTurn = useCallback(
+    async (input: { transcript?: string; audioBlob?: Blob; forceSnapshot?: boolean }) => {
+      const hasAudio = Boolean(input.audioBlob && input.audioBlob.size > 0)
+      const trimmedText = (input.transcript || "").trim()
+      if (!hasAudio && !trimmedText) return
+
+      // Barge-in if a previous turn or audio playback is still active
+      if (speakingRef.current || turnAbortRef.current) {
+        stopAudioPlayback()
+        turnAbortRef.current?.abort()
+      }
+
+      if (trimmedText) {
+        onTranscript?.(trimmedText, true)
+        historyRef.current.push({ role: "user", content: trimmedText })
+      }
+
+      setJaraMood("thinking")
+      setStreamingReply("")
+      setConnectionWarning(null)
+
+      const imageDataUrl =
+        input.forceSnapshot || (callMode === "video" && cameraOn && visionConsent)
+          ? captureCameraFrame()
+          : null
+
+      const abort = new AbortController()
+      turnAbortRef.current = abort
+
+      const sid = sessionIdRef.current
+      const language = config?.voiceLanguage === "en" ? "en" : "bn"
+
+      try {
+        if (!sid) {
+          throw new Error("Call session not established — tap Reconnect")
+        }
+
+        let res: Response
+        if (hasAudio && input.audioBlob) {
+          const form = new FormData()
+          form.append("audio", input.audioBlob, "turn.webm")
+          form.append("language", language)
+          form.append("stream", "true")
+          if (trimmedText) form.append("transcript", trimmedText)
+          if (imageDataUrl) form.append("imageDataUrl", imageDataUrl)
+          if (callMode === "video" && presentationGuide) form.append("presentationMode", "true")
+          res = await fetch(`/api/jara/call/${encodeURIComponent(sid)}?stream=1`, {
+            method: "POST",
+            headers: { Accept: "text/event-stream" },
+            body: form,
+            signal: abort.signal,
+          })
+        } else {
+          res = await fetch(`/api/jara/call/${encodeURIComponent(sid)}?stream=1`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "text/event-stream",
+            },
+            body: JSON.stringify({
+              action: "turn",
+              transcript: trimmedText,
+              language,
+              stream: true,
+              presentationMode: callMode === "video" && presentationGuide,
+              ...(imageDataUrl ? { imageDataUrl } : {}),
+            }),
+            signal: abort.signal,
+          })
+        }
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}))
+          throw new Error(errBody.error || `Call turn failed (${res.status})`)
+        }
+
+        const ct = (res.headers.get("content-type") || "").toLowerCase()
+        let finalPayload: any = null
+
+        if (ct.includes("text/event-stream") && res.body) {
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buf = ""
+          let currentEvent = "message"
+          while (true) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buf += decoder.decode(value, { stream: true })
+            const frames = buf.split("\n\n")
+            buf = frames.pop() ?? ""
+            for (const frame of frames) {
+              const lines = frame.split("\n")
+              currentEvent = "message"
+              let dataStr = ""
+              for (const line of lines) {
+                if (line.startsWith("event:")) currentEvent = line.slice(6).trim()
+                else if (line.startsWith("data:")) dataStr += line.slice(5).trim()
+              }
+              if (!dataStr) continue
+              let parsed: any = null
+              try { parsed = JSON.parse(dataStr) } catch { continue }
+              if (currentEvent === "stt" && parsed?.text) {
+                setTranscript(parsed.text)
+                if (!trimmedText) {
+                  onTranscript?.(parsed.text, true)
+                  historyRef.current.push({ role: "user", content: parsed.text })
+                }
+              } else if (currentEvent === "token" && parsed?.delta) {
+                setStreamingReply((prev) => prev + String(parsed.delta))
+              } else if (currentEvent === "done") {
+                finalPayload = parsed
+              } else if (currentEvent === "error") {
+                throw new Error(parsed?.error || "Call turn failed")
+              }
+            }
+          }
+        } else {
+          finalPayload = await res.json()
+        }
+
+        if (!finalPayload || !finalPayload.replyText) {
+          throw new Error("Empty reply from Jara call session")
+        }
+
+        if (finalPayload.session) setSessionInfo(finalPayload.session)
+        if (finalPayload.turnMetrics) {
+          setLastTurnMetrics({
+            sttMs: finalPayload.turnMetrics.sttMs || 0,
+            llmMs: finalPayload.turnMetrics.llmMs || 0,
+            totalMs: finalPayload.turnMetrics.totalMs || 0,
+            sttProvider: finalPayload.turnMetrics.sttProvider || "client-transcript",
+            ttsProvider: finalPayload.ttsProvider || "browser-fallback",
+            usedVision: Boolean(finalPayload.usedVision),
+          })
+        }
+
+        const reply = String(finalPayload.replyText)
+        setStreamingReply(reply)
+        historyRef.current.push({
+          role: "assistant",
+          content: reply,
+          audioBase64: finalPayload.audioBase64 || undefined,
+          audioMimeType: finalPayload.audioMimeType || undefined,
+        })
+        onTranscript?.(reply, false)
+        await speak(reply, finalPayload.audioBase64, finalPayload.audioMimeType)
+      } catch (e: any) {
+        if (e?.name === "AbortError") return
+        setJaraMood("idle")
+        const msg = e?.message || "Voice request failed"
+        setConnectionWarning(msg)
+        toast.error(msg)
+      } finally {
+        if (turnAbortRef.current === abort) turnAbortRef.current = null
+      }
+    },
+    [
+      callMode,
+      cameraOn,
+      visionConsent,
+      presentationGuide,
+      config?.voiceLanguage,
+      captureCameraFrame,
+      onTranscript,
+      speak,
+      stopAudioPlayback,
+    ],
+  )
 
   const attachMediaTracks = useCallback(async (wantVideo: boolean, facing: "user" | "environment") => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -239,15 +460,45 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
     return stream
   }, [])
 
+  const createServerSession = useCallback(
+    async (mode: "audio" | "video"): Promise<CallSessionInfo> => {
+      const res = await fetch("/api/jara/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callType: mode,
+          consent: {
+            transcription: true,
+            recording: false,
+            retainTranscript,
+          },
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.session?.sessionId) {
+        throw new Error(data?.error || "Could not create Jara media call session")
+      }
+      sessionIdRef.current = data.session.sessionId
+      setSessionInfo(data.session)
+      return data.session as CallSessionInfo
+    },
+    [retainTranscript],
+  )
+
   useEffect(() => {
     if (!voiceReady) return
     let mounted = true
     setState("requesting")
+    setConnectionWarning(null)
 
     async function init() {
       try {
-        const stream = await attachMediaTracks(callMode === "video" && cameraOn, facingMode)
+        const [stream, session] = await Promise.all([
+          attachMediaTracks(callMode === "video" && cameraOn, facingMode),
+          createServerSession(callMode),
+        ])
         if (!mounted) return
+
         setState("active")
         setJaraMood("listening")
 
@@ -260,10 +511,11 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           analyserRef.current = analyser
         } catch {}
 
+        // If Whisper server STT is NOT configured, enable browser SpeechRecognition as live fallback
+        const whisperReady = Boolean(session.providers?.stt?.configured)
         const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-        if (!SR) {
-          // Graceful fallback: stay active with text + live camera presentation + TTS playback!
-          setSrAvailable(false)
+        if (!SR || whisperReady) {
+          setSrAvailable(Boolean(SR) && !whisperReady)
         } else {
           setSrAvailable(true)
           const rec = new SR()
@@ -288,19 +540,13 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
               setTranscript((prev) => (prev + " " + finalText).trim())
               setInterim("")
               if (speakingRef.current) {
-                if (audioRef.current) {
-                  try { audioRef.current.pause() } catch {}
-                  audioRef.current = null
-                }
-                window.speechSynthesis?.cancel()
-                setSpeakingLevel(0)
-                speakingRef.current = false
+                void sendInterrupt()
               }
               setTimeout(() => {
                 if (finalText.trim().length > 2) {
-                  sendToJara(finalText.trim())
+                  void executeCallTurn({ transcript: finalText.trim() })
                 }
-              }, 600)
+              }, 500)
             }
           }
           rec.onerror = (e: any) => {
@@ -311,7 +557,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           }
           rec.onend = () => {
             listeningRef.current = false
-            if (mounted && !muted) {
+            if (mounted && !mutedRef.current) {
               try { rec.start() } catch {}
             }
           }
@@ -324,18 +570,18 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           const greeting =
             callMode === "video"
               ? config?.voiceLanguage === "bn" || config?.voiceLanguage === "mixed"
-                ? "নমস্কার! আমি Jara — আপনার অফিস প্রেজেন্টেশন ভিডিও কলে যুক্ত হয়েছি। আপনার ফোন একটু দূরে রাখুন যাতে পা থেকে মাথা পর্যন্ত দেখা যায়, আর আপনার পোশাক, হেয়ারস্টাইল বা প্রেজেন্টেশন নিয়ে আমাকে সরাসরি জিজ্ঞাসা করুন!"
-                : "Hello! I'm Jara in full-body office presentation mode. Set your phone at presentation distance so we can talk live about your appearance, hairstyle, formal office attire, and delivery!"
+                ? "নমস্কার! আমি Jara — আপনার AI অ্যাসিস্ট্যান্ট। অফিস প্রেজেন্টেশন ভিডিও কলে যুক্ত হয়েছি। আপনার ফোন একটু দূরে রাখুন যাতে পা থেকে মাথা পর্যন্ত দেখা যায়, আর আপনার পোশাক, হেয়ারস্টাইল বা প্রেজেন্টেশন নিয়ে আমাকে সরাসরি জিজ্ঞাসা করুন।"
+                : "Hello! I'm Jara, your AI assistant, joining in full-body office presentation mode. Place your camera at presentation distance so we can talk live about your presentation, attire, and questions."
               : config?.voiceLanguage === "bn" || config?.voiceLanguage === "mixed"
-                ? "হ্যালো! আমি Jara — তোমার AI বন্ধু। কীভাবে সাহায্য করতে পারি?"
-                : "Hello! I'm Jara — your AI assistant. How can I help you today?"
+                ? "হ্যালো! আমি Jara — আপনার AI অ্যাসিস্ট্যান্ট। কীভাবে সাহায্য করতে পারি?"
+                : "Hello! I'm Jara, your AI assistant. How can I help you today?"
           historyRef.current.push({ role: "assistant", content: greeting })
           onTranscript?.(greeting, false)
-          speak(greeting)
-        }, 700)
+          void speak(greeting)
+        }, 650)
       } catch (e: any) {
         if (!mounted) return
-        setError(e.message || "Microphone/camera access failed — call requires HTTPS or localhost")
+        setError(e.message || "Microphone/camera access or call session setup failed")
         setState("error")
       }
     }
@@ -352,16 +598,21 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
     return () => {
       mounted = false
       listeningRef.current = false
+      turnAbortRef.current?.abort()
+      try { mediaRecorderRef.current?.stop() } catch {}
       try { recognitionRef.current?.stop() } catch {}
-      try { audioRef.current?.pause() } catch {}
-      audioRef.current = null
-      try { window.speechSynthesis?.cancel() } catch {}
+      stopAudioPlayback()
       streamRef.current?.getTracks().forEach((t) => t.stop())
       streamRef.current = null
+      const sid = sessionIdRef.current
+      sessionIdRef.current = null
+      if (sid) {
+        fetch(`/api/jara/call/${encodeURIComponent(sid)}`, { method: "DELETE" }).catch(() => {})
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceReady])
 
-  // Sync video element when camera stream is active
   useEffect(() => {
     if (videoRef.current && streamRef.current && cameraOn) {
       videoRef.current.srcObject = streamRef.current
@@ -369,10 +620,98 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
     }
   }, [state, cameraOn])
 
+  /** Push-to-talk / server-STT MediaRecorder capture -> multipart audio upload to Whisper STT */
+  const toggleRecordTurn = useCallback(() => {
+    if (recordingTurn) {
+      try { mediaRecorderRef.current?.stop() } catch {}
+      setRecordingTurn(false)
+      return
+    }
+    if (!streamRef.current) {
+      toast.error("Microphone stream is not active")
+      return
+    }
+    if (typeof MediaRecorder === "undefined") {
+      toast.error("Audio recording is not supported in this browser — use voice recognition or text input below")
+      return
+    }
+    if (speakingRef.current) {
+      void sendInterrupt()
+    }
+    try {
+      const audioOnlyStream = new MediaStream(streamRef.current.getAudioTracks())
+      const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : ""
+      const recorder = preferredMime
+        ? new MediaRecorder(audioOnlyStream, { mimeType: preferredMime })
+        : new MediaRecorder(audioOnlyStream)
+      recordedChunksRef.current = []
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data)
+      }
+      recorder.onstop = () => {
+        setRecordingTurn(false)
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || "audio/webm" })
+        recordedChunksRef.current = []
+        if (blob.size > 200) {
+          void executeCallTurn({ audioBlob: blob })
+        }
+      }
+      mediaRecorderRef.current = recorder
+      recorder.start()
+      setRecordingTurn(true)
+      setJaraMood("listening")
+    } catch (e: any) {
+      toast.error(e?.message || "Could not start audio recording")
+    }
+  }, [recordingTurn, executeCallTurn, sendInterrupt])
+
+  const handleReconnect = useCallback(async () => {
+    setState("reconnecting")
+    setConnectionWarning(null)
+    try {
+      const sid = sessionIdRef.current
+      if (sid) {
+        const res = await fetch(`/api/jara/call/${encodeURIComponent(sid)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reconnect" }),
+        })
+        if (res.ok) {
+          const data = await res.json()
+          if (data.session) setSessionInfo(data.session)
+          setState("active")
+          setJaraMood("listening")
+          toast.success("Reconnected Jara call session")
+          return
+        }
+      }
+      await createServerSession(callMode)
+      setState("active")
+      setJaraMood("listening")
+      toast.success("Started fresh Jara call session")
+    } catch (e: any) {
+      setState("active")
+      setConnectionWarning(e?.message || "Reconnect failed")
+      toast.error(e?.message || "Reconnect failed")
+    }
+  }, [callMode, createServerSession])
+
   const toggleMute = useCallback(() => {
     const next = !muted
     setMuted(next)
     streamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next))
+    const sid = sessionIdRef.current
+    if (sid) {
+      fetch(`/api/jara/call/${encodeURIComponent(sid)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: next ? "mute" : "unmute" }),
+      }).catch(() => {})
+    }
     if (next) {
       try { recognitionRef.current?.stop() } catch {}
       setJaraMood("idle")
@@ -419,39 +758,47 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         ? "Look at my live presentation camera frame and talk directly with me about my appearance, hairstyle, formal office attire, and full-body framing."
         : "আমার লাইভ প্রেজেন্টেশন ক্যামেরা দেখে সরাসরি আমার চেহারা, চুলের স্টাইল, অফিসের পোশাক এবং পা থেকে মাথা পর্যন্ত ফ্রেমিং কেমন লাগছে তা বলো।"
     setTranscript(promptText)
-    sendToJara(promptText, true)
-  }, [config, sendToJara])
+    void executeCallTurn({ transcript: promptText, forceSnapshot: true })
+  }, [config, executeCallTurn])
 
   const handleSendTyped = useCallback(() => {
     if (!typedInput.trim()) return
     const text = typedInput.trim()
     setTypedInput("")
     setTranscript(text)
-    sendToJara(text)
-  }, [typedInput, sendToJara])
+    void executeCallTurn({ transcript: text })
+  }, [typedInput, executeCallTurn])
 
   const handleEnd = useCallback(() => {
     setState("ended")
+    turnAbortRef.current?.abort()
+    try { mediaRecorderRef.current?.stop() } catch {}
     try { recognitionRef.current?.stop() } catch {}
-    try { audioRef.current?.pause() } catch {}
-    audioRef.current = null
-    try { window.speechSynthesis?.cancel() } catch {}
+    stopAudioPlayback()
     streamRef.current?.getTracks().forEach((t) => t.stop())
+    const sid = sessionIdRef.current
+    sessionIdRef.current = null
+    if (sid) {
+      fetch(`/api/jara/call/${encodeURIComponent(sid)}`, { method: "DELETE" }).catch(() => {})
+    }
     onEnd()
-  }, [onEnd])
+  }, [onEnd, stopAudioPlayback])
 
   if (state === "idle") {
     return (
-      <div className="flex flex-col items-center justify-center py-8 px-6 gap-4 text-center h-full overflow-auto">
+      <div className="flex flex-col items-center justify-center py-6 px-6 gap-4 text-center h-full overflow-auto">
         <JaraOfficeAvatar mood="idle" framing="full-body" size="sm" />
         <div className="max-w-lg space-y-2">
+          <div className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-medium">
+            Jara · Clearly Disclosed AI Assistant (Separate from Human WebRTC Calls)
+          </div>
           <h4 className="font-semibold text-base">
             {callMode === "video" ? "Jara Full-Body Office Video Call" : "Jara Audio Call"}
           </h4>
           <p className="text-xs text-muted-foreground leading-relaxed">
             {callMode === "video"
-              ? "Place your mobile or laptop at presentation distance so your full office outfit is visible head-to-toe. With your consent, live camera snapshots can be shared with the configured vision model so Jara can converse directly about your appearance, hairstyle, formal attire, and posture. Camera frames are never saved to the database."
-              : "Your browser or configured speech server handles microphone audio and speech playback. Recognized transcripts and Jara replies are saved to your Jara chat history."}
+              ? "Place your mobile or laptop at presentation distance so your full office outfit is visible head-to-toe. With your explicit consent, live snapshots are analyzed only by an authorized vision model and are never saved to the database."
+              : "Starts a governed Jara AI media session with explicit transcription consent, server Whisper STT & Piper TTS when configured (or honest browser fallback), real barge-in interruption, and clean session teardown."}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
@@ -471,18 +818,45 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
             <Video className="w-3.5 h-3.5 mr-1.5" /> Office Video Presentation
           </Button>
         </div>
-        {callMode === "video" && (
-          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+        <div className="w-full max-w-md space-y-2 text-left rounded-xl border p-3 bg-muted/30">
+          <label className="flex items-start gap-2 text-xs cursor-pointer">
             <input
               type="checkbox"
-              checked={visionConsent}
-              onChange={(e) => setVisionConsent(e.target.checked)}
+              className="mt-0.5"
+              checked={transcriptionConsent}
+              onChange={(e) => setTranscriptionConsent(e.target.checked)}
             />
-            <span>Allow Jara to see live camera frames to comment on appearance, hairstyle &amp; office attire</span>
+            <span>
+              <b>Explicit transcription consent (required):</b> Allow my microphone speech to be transcribed for this AI call session.
+            </span>
           </label>
-        )}
+          <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={retainTranscript}
+              onChange={(e) => setRetainTranscript(e.target.checked)}
+            />
+            <span>Save text transcript turns in my Jara chat history (camera frames are never saved).</span>
+          </label>
+          {callMode === "video" && (
+            <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={visionConsent}
+                onChange={(e) => setVisionConsent(e.target.checked)}
+              />
+              <span>Allow live camera snapshots to be evaluated by the configured vision model for appearance &amp; presentation feedback.</span>
+            </label>
+          )}
+        </div>
         <div className="flex gap-2">
-          <Button className="bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => setVoiceReady(true)}>
+          <Button
+            className="bg-emerald-600 hover:bg-emerald-700 text-white"
+            disabled={!transcriptionConsent}
+            onClick={() => setVoiceReady(true)}
+          >
             {callMode === "video" ? "Start Office Video Call" : "Start Audio Call"}
           </Button>
           <Button variant="outline" onClick={onEnd}>Cancel</Button>
@@ -491,12 +865,14 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
     )
   }
 
-  if (state === "requesting") {
+  if (state === "requesting" || state === "reconnecting") {
     return (
       <div className="flex flex-col items-center justify-center py-12 gap-4 h-full">
         <Loader2 className="w-10 h-10 animate-spin text-emerald-500" />
         <p className="text-sm text-muted-foreground">
-          Requesting {cameraOn ? "camera & microphone" : "microphone"} permission…
+          {state === "reconnecting"
+            ? "Reconnecting Jara AI media session…"
+            : `Establishing governed AI call session & requesting ${cameraOn ? "camera & microphone" : "microphone"} permission…`}
         </p>
         <p className="text-xs text-muted-foreground max-w-sm text-center">
           Media permissions require HTTPS or localhost.
@@ -513,24 +889,86 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         </div>
         <p className="text-sm font-medium">Call unavailable</p>
         <p className="text-xs text-muted-foreground max-w-sm">{error}</p>
-        <Button variant="outline" onClick={handleEnd}>Close</Button>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            onClick={() => {
+              setError(null)
+              setVoiceReady(false)
+              setState("idle")
+            }}
+          >
+            Try Again
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleEnd}>Close</Button>
+        </div>
       </div>
     )
   }
 
+  const whisperConfigured = Boolean(sessionInfo?.providers?.stt?.configured)
+  const piperConfigured = Boolean(sessionInfo?.providers?.tts?.configured)
+  const visionPermitted = Boolean(sessionInfo?.vision?.configured && sessionInfo?.vision?.permitted)
+
   return (
     <div data-testid="jara-call-stage" className="flex flex-col h-full">
+      {/* Honest AI Media Provider & Telemetry Strip */}
+      <div className="px-3 py-1.5 border-b border-white/10 bg-slate-950 text-[10px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="px-2 py-0.5 rounded-full bg-emerald-600/30 text-emerald-300 font-medium">
+            {sessionInfo?.aiIdentity?.displayName || "Jara"} · AI
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-white/10">
+            STT: {whisperConfigured ? "Whisper Server" : srAvailable ? "Browser Speech" : "Text / Push-to-Talk"}
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-white/10">
+            TTS: {piperConfigured ? "Piper Server" : "Browser Speech"}
+          </span>
+          {callMode === "video" && (
+            <span
+              className={`px-2 py-0.5 rounded-full ${
+                visionPermitted ? "bg-violet-600/40 text-violet-200" : "bg-amber-600/30 text-amber-200"
+              }`}
+              title={sessionInfo?.vision?.blockedReason || undefined}
+            >
+              Vision: {visionPermitted ? `${sessionInfo?.vision?.provider}/${sessionInfo?.vision?.model}` : "Not Active (Honest Fallback)"}
+            </span>
+          )}
+          {sessionInfo?.livekit?.configured && (
+            <span className="px-2 py-0.5 rounded-full bg-sky-600/30 text-sky-200">
+              LiveKit SFU
+            </span>
+          )}
+        </div>
+        {lastTurnMetrics && (
+          <span className="text-slate-400">
+            Last turn: {lastTurnMetrics.totalMs}ms (LLM {lastTurnMetrics.llmMs}ms
+            {lastTurnMetrics.sttMs ? ` · STT ${lastTurnMetrics.sttMs}ms` : ""})
+          </span>
+        )}
+      </div>
+
+      {/* Recoverable connection banner */}
+      {connectionWarning && (
+        <div className="px-3 py-1.5 bg-amber-950/90 border-b border-amber-500/40 text-amber-200 text-xs flex items-center justify-between gap-2">
+          <span className="truncate">{connectionWarning}</span>
+          <Button size="sm" variant="secondary" className="h-6 text-[11px] shrink-0" onClick={handleReconnect}>
+            <RefreshCw className="w-3 h-3 mr-1" /> Reconnect
+          </Button>
+        </div>
+      )}
+
       {/* Main Full-Body Office Presentation Stage */}
       <div className="flex-1 overflow-auto flex flex-col items-center justify-center gap-4 p-4 bg-gradient-to-b from-slate-950 via-slate-900 to-background text-white">
         <div className={`w-full max-w-3xl flex flex-col ${cameraOn ? "md:flex-row" : ""} items-center justify-center gap-4`}>
           {/* Jara Full-Body Formal Office Presenter */}
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex flex-col items-center gap-2 max-w-full">
             {config?.avatarStyle === "classic" ? (
               <JaraAvatar
                 face={config?.face || "friendly"}
                 background={config?.background || "gradient-emerald"}
                 theme={config?.theme || "light"}
-                mood={jaraMood}
+                mood={jaraMood === "interrupted" ? "listening" : jaraMood}
                 speakingLevel={speakingLevel}
                 size={220}
                 colors={(() => {
@@ -548,9 +986,9 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
                 mood={jaraMood}
                 speakingLevel={speakingLevel}
                 lowResource={lowResourceAvatar}
-                transcriptionOn={voiceReady && !muted && srAvailable}
-                recordingOn={false}
-                visionOn={cameraOn && visionConsent}
+                transcriptionOn={transcriptionConsent && !muted}
+                recordingOn={recordingTurn}
+                visionOn={cameraOn && visionConsent && visionPermitted}
                 framing={framing}
                 size={cameraOn ? "md" : "lg"}
               />
@@ -588,7 +1026,6 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
                 muted
                 className={`w-full h-full object-cover ${facingMode === "user" ? "scale-x-[-1]" : ""}`}
               />
-              {/* Head-to-Toe Distant Presentation Framing Guide */}
               {presentationGuide && (
                 <div className="pointer-events-none absolute inset-3 rounded-xl border border-dashed border-emerald-400/50 flex flex-col items-center justify-between py-2 text-[10px] text-emerald-200/90">
                   <span className="bg-black/60 px-2 py-0.5 rounded-full">Head top · মাথা</span>
@@ -598,7 +1035,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
               )}
               <div className="absolute top-2 left-2 right-2 flex items-center justify-between">
                 <span className="text-[10px] bg-black/65 text-white px-2 py-0.5 rounded-full">
-                  You · {visionConsent ? "Vision Active" : "Local Preview"}
+                  You · {visionConsent && visionPermitted ? "Vision Active" : "Local Preview"}
                 </span>
                 <div className="flex gap-1">
                   <button
@@ -635,7 +1072,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           )}
         </div>
 
-        {/* Status & Live Transcript */}
+        {/* Status & Live Streaming Transcript */}
         <div className="text-center space-y-1">
           <h3 className="font-semibold text-base flex items-center justify-center gap-2">
             Jara <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-600 text-white font-bold">AI</span>
@@ -643,18 +1080,24 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
             {jaraMood === "listening" && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />}
             {jaraMood === "thinking" && <Loader2 className="w-4 h-4 animate-spin text-violet-400" />}
           </h3>
-          <p className="text-xs text-slate-300">
-            {jaraMood === "listening"
-              ? srAvailable
-                ? "Listening… speak naturally (Bangla • English • Banglish)"
-                : "Type below or tap Ask Jara — speech output & live camera active"
-              : jaraMood === "speaking"
-                ? "Jara is speaking… (speak to interrupt)"
-                : jaraMood === "thinking"
-                  ? "Thinking…"
-                  : muted
-                    ? "Muted"
-                    : "Ready"}
+          <p className="text-xs text-slate-300" aria-live="polite">
+            {recordingTurn
+              ? "Recording voice turn… tap Stop to send to Whisper STT"
+              : jaraMood === "listening"
+                ? whisperConfigured
+                  ? "Tap Record Voice Turn to speak (Whisper STT) or type below"
+                  : srAvailable
+                    ? "Listening… speak naturally (Bangla • English • Banglish)"
+                    : "Type below or tap Ask Jara — speech output & live camera active"
+                : jaraMood === "speaking"
+                  ? "Jara is speaking… (tap Interrupt or speak to barge in)"
+                  : jaraMood === "thinking"
+                    ? "Thinking & streaming reply…"
+                    : jaraMood === "interrupted"
+                      ? "Interrupted — listening for your next turn"
+                      : muted
+                        ? "Muted"
+                        : "Ready"}
           </p>
         </div>
 
@@ -670,10 +1113,16 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
               {interim}
             </div>
           )}
+          {streamingReply && (
+            <div className="rounded-xl bg-violet-950/50 border border-violet-500/30 p-2.5 text-xs leading-relaxed max-h-24 overflow-auto text-violet-100">
+              <span className="font-medium text-violet-300">Jara AI: </span>
+              {streamingReply}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Live text-to-voice fallback input (works on every browser even without SpeechRecognition) */}
+      {/* Live text-to-voice fallback input */}
       <div className="px-4 py-2 border-t bg-background flex items-center gap-2">
         <Input
           value={typedInput}
@@ -686,7 +1135,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           }}
           placeholder={
             cameraOn && visionConsent
-              ? "Speak or type to ask Jara (sends live camera frame)…"
+              ? "Speak or type to ask Jara (sends consented camera frame)…"
               : "Speak or type to talk live with Jara…"
           }
           className="h-9 text-xs rounded-full"
@@ -697,7 +1146,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
       </div>
 
       {/* Call Controls */}
-      <div className="p-3 border-t bg-background flex items-center justify-center gap-3">
+      <div className="p-3 border-t bg-background flex flex-wrap items-center justify-center gap-2.5">
         <Button
           variant={muted ? "destructive" : "secondary"}
           size="icon"
@@ -707,6 +1156,37 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         >
           {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
         </Button>
+        {whisperConfigured && (
+          <Button
+            variant={recordingTurn ? "destructive" : "outline"}
+            size="sm"
+            className="h-11 rounded-full px-3 text-xs"
+            onClick={toggleRecordTurn}
+            disabled={muted}
+            title={recordingTurn ? "Stop & send audio turn to Whisper STT" : "Record voice turn for Whisper STT"}
+          >
+            {recordingTurn ? (
+              <>
+                <Square className="w-3.5 h-3.5 mr-1.5 fill-current" /> Send Turn
+              </>
+            ) : (
+              <>
+                <Radio className="w-3.5 h-3.5 mr-1.5 text-emerald-500" /> Record Turn
+              </>
+            )}
+          </Button>
+        )}
+        {(jaraMood === "speaking" || jaraMood === "thinking") && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-11 rounded-full px-3 text-xs border-amber-500/50 text-amber-600 dark:text-amber-300"
+            onClick={() => void sendInterrupt()}
+            title="Interrupt Jara (barge-in)"
+          >
+            <Hand className="w-3.5 h-3.5 mr-1.5" /> Interrupt
+          </Button>
+        )}
         <Button
           variant={cameraOn ? "default" : "secondary"}
           size="icon"
@@ -742,7 +1222,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           className="w-11 h-11 rounded-full"
           onClick={() => {
             const last = [...historyRef.current].reverse().find((m) => m.role === "assistant")
-            if (last) speak(last.content)
+            if (last) void speak(last.content, last.audioBase64, last.audioMimeType)
           }}
           title="Replay Jara's last spoken reply"
         >

@@ -57,6 +57,8 @@ export function JaraOfficeAvatar({
 }: JaraOfficeAvatarProps) {
   const [reducedMotion, setReducedMotion] = useState(false)
   const [blinking, setBlinking] = useState(false)
+  const [breathPhase, setBreathPhase] = useState(0)
+  const [smoothedLevel, setSmoothedLevel] = useState(0)
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return
@@ -69,22 +71,60 @@ export function JaraOfficeAvatar({
 
   const staticMode = lowResource || reducedMotion
 
+  // Smooth lip-sync envelope so rapid audio amplitude changes animate naturally without jitter.
   useEffect(() => {
-    if (staticMode) return
+    const target = Math.max(0, Math.min(1, speakingLevel))
+    if (staticMode) {
+      setSmoothedLevel(mood === "speaking" ? 0.45 : 0)
+      return
+    }
+    setSmoothedLevel((prev) => prev * 0.42 + target * 0.58)
+  }, [speakingLevel, mood, staticMode])
+
+  // Subtle idle breathing & periodic natural blink (completely disabled under reduced-motion / low-resource).
+  useEffect(() => {
+    if (staticMode) {
+      setBreathPhase(0)
+      return
+    }
     let openTimer: ReturnType<typeof setTimeout> | null = null
-    const interval = setInterval(() => {
+    const blinkInterval = setInterval(() => {
       setBlinking(true)
       openTimer = setTimeout(() => setBlinking(false), 140)
     }, 3800)
+    let tick = 0
+    const breathInterval = setInterval(() => {
+      tick = (tick + 1) % 8
+      setBreathPhase(Math.sin((tick / 8) * Math.PI * 2))
+    }, 450)
     return () => {
-      clearInterval(interval)
+      clearInterval(blinkInterval)
+      clearInterval(breathInterval)
       if (openTimer) clearTimeout(openTimer)
     }
   }, [staticMode])
 
-  const clampedLevel = Math.max(0, Math.min(1, speakingLevel))
-  const mouthOpen = mood === "speaking" ? (staticMode ? 4.5 : 2.8 + clampedLevel * 10) : mood === "listening" ? 2.2 : 1.4
-  const headTilt = staticMode ? 0 : mood === "listening" ? -2.5 : mood === "thinking" ? 2.2 : 0
+  const clampedLevel = Math.max(0, Math.min(1, smoothedLevel))
+  const mouthOpen =
+    mood === "speaking"
+      ? staticMode
+        ? 4.5
+        : 2.8 + clampedLevel * 10
+      : mood === "listening"
+        ? 2.2
+        : mood === "interrupted"
+          ? 2.0
+          : 1.4
+  const headTilt = staticMode
+    ? 0
+    : mood === "listening"
+      ? -2.5
+      : mood === "thinking"
+        ? 2.2
+        : mood === "interrupted"
+          ? -1.2
+          : breathPhase * 0.4
+  const torsoBreathY = staticMode ? 0 : breathPhase * 1.1
   const gestureLift = staticMode ? 0 : mood === "speaking" ? clampedLevel * 14 : mood === "listening" ? 3 : 0
   const dims = framing === "full-body" ? FULL_SIZE_PX[size] : UPPER_SIZE_PX[size]
 
@@ -137,12 +177,14 @@ export function JaraOfficeAvatar({
         )}
       </div>
 
-      {/* Professional office stage frame */}
+      {/* Professional office stage frame (responsive on mobile & desktop, never clips) */}
       <div
         role="img"
         aria-label={statusLabel}
-        style={{ width: dims.w, height: dims.h }}
-        className="relative rounded-2xl overflow-hidden border border-white/15 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 shadow-2xl"
+        style={{ width: `min(100%, ${dims.w}px)`, maxWidth: "100%" }}
+        className={`relative rounded-2xl overflow-hidden border border-white/15 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 shadow-2xl ${
+          framing === "full-body" ? "aspect-[280/460]" : "aspect-square"
+        }`}
       >
         {framing === "full-body" ? (
           <svg
@@ -200,15 +242,15 @@ export function JaraOfficeAvatar({
             {/* Ambient Stage Glow */}
             <circle cx="140" cy="128" r="118" fill="url(#jaraStageGlow)" />
 
-            {/* Speaking / thinking ring around upper presentation aura */}
-            {!staticMode && (mood === "speaking" || mood === "thinking") && (
+            {/* Speaking / thinking / interrupted ring around upper presentation aura */}
+            {!staticMode && (mood === "speaking" || mood === "thinking" || mood === "interrupted") && (
               <circle
                 cx="140"
                 cy="92"
                 r={46 + clampedLevel * 9}
                 fill="none"
-                stroke={mood === "thinking" ? "#38bdf8" : "#10b981"}
-                strokeOpacity="0.35"
+                stroke={mood === "thinking" ? "#38bdf8" : mood === "interrupted" ? "#f59e0b" : "#10b981"}
+                strokeOpacity="0.38"
                 strokeWidth="2"
               />
             )}
@@ -265,8 +307,8 @@ export function JaraOfficeAvatar({
             {/* Neck */}
             <rect x="131" y="114" width="18" height="22" rx="8" fill="#e6b89c" />
 
-            {/* Head group with gentle tilt */}
-            <g transform={`rotate(${headTilt} 140 84)`}>
+            {/* Head group with gentle tilt & breathing cadence */}
+            <g transform={`translate(0 ${torsoBreathY.toFixed(2)}) rotate(${headTilt.toFixed(2)} 140 84)`}>
               {/* Professional styled hair */}
               <path
                 d="M104 84 C103 48, 119 36, 140 36 C161 36, 177 48, 176 84 C176 108, 170 120, 163 123 L117 123 C110 120, 104 108, 104 84 Z"
