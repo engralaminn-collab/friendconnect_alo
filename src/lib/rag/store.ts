@@ -223,9 +223,10 @@ export async function ingestDocument(
   await database.auditLog
     ?.create({
       data: {
-        actorId: params.ownerId,
+        userId: params.ownerId,
         action: 'rag.document.ingested',
-        target: created.id,
+        entity: 'rag_document',
+        entityId: created.id,
         meta: JSON.stringify({ filename: params.filename, kind: extracted.kind, scope, groupId: params.groupId || null, chunks: chunks.length }),
       },
     })
@@ -295,9 +296,10 @@ export async function deleteIndexedDocument(
   await database.auditLog
     ?.create({
       data: {
-        actorId: actorUserId,
+        userId: actorUserId,
         action: 'rag.document.deleted',
-        target: documentId,
+        entity: 'rag_document',
+        entityId: documentId,
         meta: JSON.stringify({ filename: doc.filename, scope: doc.scope }),
       },
     })
