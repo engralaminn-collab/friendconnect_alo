@@ -111,7 +111,7 @@ export function resetRuntimeKillSwitchForTest(): void {
 
 export function getAllowedRepoRoot(): string {
   const configured = (process.env.ENGINEERING_AGENT_REPO_ROOT || process.cwd()).trim()
-  return fs.realpathSync(path.resolve(configured))
+  return fs.realpathSync(/*turbopackIgnore: true*/ path.resolve(configured))
 }
 
 /**
@@ -138,10 +138,10 @@ export function resolveSafeRepoPath(relPath: string, opts: { mustExist?: boolean
   }
 
   if (opts.mustExist !== false) {
-    if (!fs.existsSync(candidate)) {
+    if (!fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
       throw new Error(`Path not found: ${normalizedPosix}`)
     }
-    const real = fs.realpathSync(candidate)
+    const real = fs.realpathSync(/*turbopackIgnore: true*/ candidate)
     if (real !== root && !real.startsWith(root + path.sep)) {
       throw new Error('Symlink escapes allowlisted repository root')
     }

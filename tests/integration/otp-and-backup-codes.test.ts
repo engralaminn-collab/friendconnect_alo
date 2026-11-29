@@ -32,7 +32,11 @@ function verifyRequest(body: unknown, ip: string) {
   })
 }
 
+const prevTrustProxy = process.env.TRUST_PROXY
+
 before(async () => {
+  // This test suite injects `x-forwarded-for` headers to simulate distinct proxied client IPs.
+  process.env.TRUST_PROXY = 'true'
   db = (await import('../../src/lib/db')).db
   ;({ consumeBackupCode, serializeBackupCodes } = await import('../../src/lib/two-factor'))
   ;({ hashCode } = await import('../../src/lib/one-time-code'))
@@ -40,7 +44,11 @@ before(async () => {
   ;({ NextRequest } = await import('next/server'))
 })
 
-after(() => temp.cleanup())
+after(() => {
+  if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY
+  else process.env.TRUST_PROXY = prevTrustProxy
+  temp.cleanup()
+})
 
 test('finding 14: eight concurrent consumptions of one backup code succeed exactly once', async () => {
   const stored = serializeBackupCodes(['abcd-1234', 'efgh-5678'])
