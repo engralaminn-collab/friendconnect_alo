@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
-import { errorJson, json } from '@/lib/serialize'
+import { json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
 
 export async function GET() {

@@ -31,7 +31,6 @@ const {
   isMessageParticipant,
   canInteract,
   canSendInConversation,
-  canReadConversation,
   normalizeMessageContent,
   validateReplyTarget,
   eventRateLimit,
@@ -214,7 +213,7 @@ async function allowLimit(key, max, windowSeconds) {
       const count = await rateRedis.incr(key)
       if (count === 1) await rateRedis.expire(key, windowSeconds)
       return count <= max
-    } catch (e) {
+    } catch {
       console.warn('[socket] shared rate-limit store unavailable; using process-local limit')
     }
   }

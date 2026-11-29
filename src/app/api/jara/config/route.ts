@@ -1,14 +1,13 @@
 import { NextRequest } from 'next/server'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
 
 // GET /api/jara/config — current live configuration (public for preview, but sensitive fields filtered for non-admin)
-export async function GET(req: NextRequest) {
+export async function GET(_req: NextRequest) {
   try {
-    const me = await getSessionUser().catch(() => null)
+    await getSessionUser().catch(() => null)
     // Try live config, fallback to any latest
     let live = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
     if (!live) live = await typedDb.jaraConfig.findFirst({ orderBy: { version: 'desc' } }).catch(() => null)

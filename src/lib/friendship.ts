@@ -235,7 +235,7 @@ async function applyFriendActionLocked(
       if (existing.status !== 'PENDING') {
         throw new FriendError('That request is no longer pending', 409, 'NOT_PENDING')
       }
-      const updated = await db.friendship.update({
+      await db.friendship.update({
         where: { id: existing.id },
         data: { status: 'ACCEPTED' },
       })

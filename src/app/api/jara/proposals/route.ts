@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 
 // GET /api/jara/proposals — list proposals (admin sees all, user sees only own pending + applied)

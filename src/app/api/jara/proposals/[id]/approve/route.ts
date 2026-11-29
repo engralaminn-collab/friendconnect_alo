@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { createHash } from 'crypto'
 
@@ -110,7 +109,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         return errorJson('Proposal integrity check failed — config was modified', 409)
       }
     }
-  } catch (e: any) {
+  } catch {
     return errorJson('Proposal config JSON invalid', 500)
   }
 

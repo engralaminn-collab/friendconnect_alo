@@ -2,10 +2,8 @@
 
 import { useState, useRef, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { EmojiPicker } from "@/components/chat/EmojiPicker"
-import { Paperclip, Send, Smile, X, ImageIcon, Mic } from "lucide-react"
+import { Paperclip, Send, X } from "lucide-react"
 import { toast } from "sonner"
 import type { MessageData } from "./MessageItem"
 

@@ -1,5 +1,4 @@
 import { NextRequest } from 'next/server'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import {

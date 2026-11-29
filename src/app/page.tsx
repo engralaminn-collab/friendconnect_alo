@@ -9,18 +9,17 @@ import { NewChatModal } from "@/components/chat/NewChatModal"
 import { ProfileModal } from "@/components/chat/ProfileModal"
 import { NotificationsPanel } from "@/components/chat/NotificationsPanel"
 import { getSocket, getExistingSocket, disconnectSocket } from "@/lib/socket"
-import { MessageCircle, Loader2, MessageSquare, Bot, Sparkles, Settings, Phone } from "lucide-react"
+import { MessageCircle, Loader2, MessageSquare, Bot, Settings } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { toast } from "sonner"
 import { IncomingCallModal, type IncomingCallData } from "@/components/chat/IncomingCallModal"
 import { CallView, type ActiveCall } from "@/components/chat/CallView"
-import { nanoid } from "nanoid"
 import { JaraChat } from "@/components/jara/JaraChat"
 import { JaraConfigCenter } from "@/components/jara/JaraConfigCenter"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 export default function Home() {
-  const { data: session, status } = useSession()
+  const { status } = useSession()
   const [bootstrapped, setBootstrapped] = useState(false)
   const [currentUser, setCurrentUser] = useState<any>(null)
   const [conversations, setConversations] = useState<ConversationData[]>([])
@@ -35,7 +34,6 @@ export default function Home() {
   const [showNewChat, setShowNewChat] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
-  const [showAI, setShowAI] = useState(false)
   const [unreadNotifications, setUnreadNotifications] = useState(0)
   const [jaraConfig, setJaraConfig] = useState<any>(null)
   const [jaraPending, setJaraPending] = useState<any>(null)
@@ -123,7 +121,7 @@ export default function Home() {
       setStarredIds(new Set((starredBody.starred || []).map((s: any) => s.id)))
       setBootstrapped(true)
       fetchJara()
-    } catch (e) {
+    } catch {
       setBootstrapped(false)
     }
   }, [fetchJara])
@@ -203,7 +201,7 @@ export default function Home() {
         s.on("call:rejected", (data: any) => { if (activeCallRef.current?.callId === data.callId) { setActiveCall(null); toast.info("Call rejected") } })
         s.on("call:ended", (data: any) => { if (activeCallRef.current?.callId === data.callId) { setActiveCall(null); toast.info("Call ended") } })
         // Listen for new messages globally to refresh sidebar + notification badge
-        s.on("message:new", (data: any) => {
+        s.on("message:new", () => {
           // refresh conversation list (last message preview, unread counts)
           refreshConversations()
         })

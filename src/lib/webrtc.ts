@@ -153,7 +153,7 @@ export class WebRTCManager {
     if (!this.pc) throw new Error("PC not initialized")
     try {
       await this.pc.addIceCandidate(candidate)
-    } catch (e) {
+    } catch {
       // Silently ignore late candidates after close
     }
   }

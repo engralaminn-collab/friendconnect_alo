@@ -1,6 +1,5 @@
 import { json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { isAIConfigured, getAIProvider, getAvailableModels } from '@/lib/ai'
 import { JARA_ID } from '@/lib/jara'

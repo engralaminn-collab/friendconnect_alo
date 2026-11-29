@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
       return json({ response: refusal, kind: 'denied' })
     }
     const { patch, summary, scope } = parseInstructionToPatch(lastUserMsg)
-    const titleMatch = lastUserMsg.match(/(?:meeting|মিটিং)\s*[:\-]\s*([^\n,.]+)/i)
+    const titleMatch = lastUserMsg.match(/(?:meeting|মিটিং)\s*[:-]\s*([^\n,.]+)/i)
     const title = (titleMatch?.[1] || `Custom Meeting ${new Date().toLocaleString()}`).slice(0, 200)
     const meeting = await typedDb.jaraMeetingProfile.create({ data: {
       title,

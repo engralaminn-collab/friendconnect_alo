@@ -2,7 +2,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { json } from '@/lib/serialize'
 import { sendEmail, isEmailConfigured } from '@/lib/email'
-import { handleRouteError, invalid, RouteError, conflict } from '@/lib/api-errors'
+import { handleRouteError, RouteError, conflict } from '@/lib/api-errors'
 import { generateOtp, hashCode, OTP_TTL_MS, RESEND_COOLDOWN_SECONDS } from '@/lib/one-time-code'
 
 /**

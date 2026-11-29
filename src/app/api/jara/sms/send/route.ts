@@ -1,5 +1,4 @@
 import { NextRequest } from 'next/server'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
@@ -164,7 +163,7 @@ export async function PATCH(req: NextRequest) {
     ? await typedDb.jaraSmsContact.findUnique({ where: { phoneNumber: existing.toNumber } }).catch(() => null)
     : null
   if (contact?.consentStatus === 'opted_out') {
-    const updated = await typedDb.jaraSmsMessage.update({ where: { id }, data: { status: 'rejected' } })
+    await typedDb.jaraSmsMessage.update({ where: { id }, data: { status: 'rejected' } })
     return errorJson('Recipient opted out before approval; rejected', 403)
   }
 

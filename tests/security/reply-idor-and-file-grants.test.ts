@@ -190,7 +190,7 @@ test('P0.2: file access grants are revoked on block, unfriend, group removal, pr
   const expFile = await prisma.file.create({
     data: { ownerId: alice.id, name: 'exp.jpg', mimeType: 'image/jpeg', size: 123, url: '/api/files/storyexp1' },
   })
-  const expStory = await prisma.story.create({
+  await prisma.story.create({
     data: { userId: alice.id, type: 'image', content: expFile.url, expiresAt: new Date(Date.now() - 10 * 86400_000) },
   })
   await fileAccess.grantFileAccess(expFile.url, carol.id, 'story_viewer', {}, prisma)

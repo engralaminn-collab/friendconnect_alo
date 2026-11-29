@@ -1,10 +1,10 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Avatar } from "./Avatar"
 import {
-  Mic, MicOff, Video, VideoOff, PhoneOff, Volume2, VolumeX,
+  Mic, MicOff, Video, VideoOff, PhoneOff,
 } from "lucide-react"
 import type { CallType } from "@/lib/webrtc"
 import { WebRTCManager } from "@/lib/webrtc"
@@ -30,7 +30,7 @@ export function CallView({
   call,
   socket,
   remoteOffer,
-  currentUser,
+  currentUser: _currentUser,
   onEnd,
 }: {
   call: ActiveCall
@@ -53,9 +53,9 @@ export function CallView({
   const [presentation, setPresentation] = useState<any>(null)
   const isJaraPeer = call.peer.id === 'jara-ai-system-001' || /jara/i.test(call.peer.name || '')
 
-  function releasePresentation(outcome: 'completed' | 'cancelled' | 'failed') {
+  const releasePresentation = useCallback((outcome: 'completed' | 'cancelled' | 'failed') => {
     fetch('/api/jara/presentation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'release', sessionId: call.callId, outcome }) }).catch(() => {})
-  }
+  }, [call.callId])
 
   // Setup WebRTC on mount
   useEffect(() => {
@@ -179,7 +179,7 @@ export function CallView({
       if ((mgr as any)?._cleanup) (mgr as any)._cleanup()
       if (mgr) mgr.end()
     }
-  }, [call.callId, call.peer.id, call.role, call.callType, socket, remoteOffer])
+  }, [call.callId, call.peer.id, call.role, call.callType, socket, remoteOffer, releasePresentation])
 
   // Resolve per-session Jara presentation (server-authorized, per-call isolation)
   useEffect(() => {

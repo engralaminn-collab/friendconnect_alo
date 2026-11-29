@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
-import { json, errorJson } from '@/lib/serialize'
+import { errorJson } from '@/lib/serialize'
 import { getSessionUser } from '@/lib/session'
 import { timingSafeEqual } from 'node:crypto'
 

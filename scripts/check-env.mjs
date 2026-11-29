@@ -46,7 +46,6 @@ const note = (name) => noted.add(name)
 
 const problems = [] // FAIL — blocks in prod/ci
 const warnings = [] // WARN — informational everywhere
-const notes = []    // OK — shown as configured (name only)
 
 const requireInProd = ['DATABASE_URL', 'NEXTAUTH_SECRET']
 

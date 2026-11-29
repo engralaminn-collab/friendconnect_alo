@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server'
 import { errorJson, json } from '@/lib/serialize'
-import { db } from '@/lib/db'
 import { typedDb } from '@/lib/db-typed'
 import { requireSuperAdmin } from '@/lib/jara-admin'
 
