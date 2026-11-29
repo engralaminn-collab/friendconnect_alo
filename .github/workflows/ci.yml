@@ -420,11 +420,9 @@ jobs:
           echo "Starting Coturn on HOST_IP=${HOST_IP}"
           docker run -d --name fc-ci-coturn --network host \
             coturn/coturn:4.19.2-r0@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f \
-            -n --log-file=stdout --listening-port=3478 --listening-ip="${HOST_IP}" \
-            --relay-ip="${HOST_IP}" --external-ip="${HOST_IP}" \
-            --min-port=49160 --max-port=49200 --realm=friendconnect --lt-cred-mech \
-            --allow-loopback-peers --no-tls --no-dtls \
-            --user=friendconnect:ci-turn-secret-pass
+            -n --log-file=stdout --listening-port=3478 \
+            --min-port=49160 --max-port=49200 --realm=friendconnect \
+            --external-ip="${HOST_IP}" --user=friendconnect:ci-turn-secret-pass
           sleep 3
           docker ps --filter name=fc-ci-coturn
           if ! TURN_HOST="${HOST_IP}" TURN_PORT=3478 TURN_USERNAME=friendconnect \

@@ -115,14 +115,18 @@ const RELEASE_LOCK_LUA =
 
 class RedisCache implements CacheProvider {
   private client: {
+    status?: string
     get: (k: string) => Promise<string | null>
     set: (...args: unknown[]) => Promise<unknown>
     del: (k: string) => Promise<unknown>
     incr: (k: string) => Promise<number>
     expire: (k: string, s: number) => Promise<unknown>
     eval: (script: string, numKeys: number, ...args: unknown[]) => Promise<unknown>
-    on: (ev: string, cb: (err: Error) => void) => void
+    on: (ev: string, cb: (...args: any[]) => void) => void
+    once?: (ev: string, cb: (...args: any[]) => void) => void
+    off?: (ev: string, cb: (...args: any[]) => void) => void
   }
+  private initialConnectPromise: Promise<void> | null = null
 
   constructor(url: string) {
     const Redis = require('ioredis')
@@ -143,31 +147,79 @@ class RedisCache implements CacheProvider {
     })
     this.client.on('connect', () => logger.info('redis connected'))
     this.client.on('end', () => logger.warn('redis connection closed'))
+
+    // Wait briefly for the very first TCP handshake so cold-start callers do not
+    // fail with "enableOfflineQueue is false" before Redis is ready, while still
+    // rejecting immediately on ECONNREFUSED/error during a real outage.
+    this.initialConnectPromise = new Promise<void>((resolve, reject) => {
+      if (this.client.status === 'ready') {
+        resolve()
+        return
+      }
+      const onReady = () => {
+        cleanup()
+        resolve()
+      }
+      const onErr = (err: Error) => {
+        cleanup()
+        reject(err || new Error('redis initial connect failed'))
+      }
+      const timer = setTimeout(() => {
+        cleanup()
+        reject(new Error('redis initial connect timed out'))
+      }, 1500)
+      timer.unref?.()
+      const cleanup = () => {
+        clearTimeout(timer)
+        this.client.off?.('ready', onReady)
+        this.client.off?.('error', onErr)
+      }
+      this.client.once?.('ready', onReady)
+      this.client.once?.('error', onErr)
+    })
+    // Prevent unhandled rejection if initial connect fails before first command
+    this.initialConnectPromise.catch(() => {})
   }
+
+  private async ensureReady(): Promise<void> {
+    if (this.client.status === 'ready') return
+    if (this.initialConnectPromise) {
+      const p = this.initialConnectPromise
+      this.initialConnectPromise = null
+      await p
+    }
+  }
+
   async get<T>(key: string): Promise<T | null> {
+    await this.ensureReady()
     const val = await this.client.get(key)
     return val ? (JSON.parse(val) as T) : null
   }
   async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
+    await this.ensureReady()
     const val = JSON.stringify(value)
     if (ttlSeconds) await this.client.set(key, val, 'EX', ttlSeconds)
     else await this.client.set(key, val)
   }
   async del(key: string): Promise<void> {
+    await this.ensureReady()
     await this.client.del(key)
   }
   async incr(key: string, ttlSeconds?: number): Promise<number> {
+    await this.ensureReady()
     const count = await this.client.incr(key)
     if (count === 1 && ttlSeconds) await this.client.expire(key, ttlSeconds)
     return count
   }
 
   async setNx(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    await this.ensureReady()
     const res = await this.client.set(key, value, 'EX', Math.max(1, Math.ceil(ttlSeconds)), 'NX')
     return res === 'OK'
   }
 
   async releaseLock(key: string, token: string): Promise<boolean> {
+    await this.ensureReady()
     const res = await this.client.eval(RELEASE_LOCK_LUA, 1, key, token)
     return Number(res) === 1
   }
