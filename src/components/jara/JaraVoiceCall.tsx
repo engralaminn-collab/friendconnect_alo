@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Mic, MicOff, PhoneOff, Volume2, Loader2, AlertCircle, Waves } from "lucide-react"
 import { JaraAvatar } from "./JaraAvatar"
+import { JaraOfficeAvatar } from "./JaraOfficeAvatar"
 import { toast } from "sonner"
 
 type CallState = "idle" | "requesting" | "active" | "ended" | "error"
@@ -18,6 +19,7 @@ export function JaraVoiceCall({ config, onEnd, onTranscript }: JaraVoiceCallProp
   const [state, setState] = useState<CallState>("idle")
   const [voiceReady, setVoiceReady] = useState(false)
   const [muted, setMuted] = useState(false)
+  const [lowResourceAvatar, setLowResourceAvatar] = useState(false)
   const [jaraMood, setJaraMood] = useState<"idle" | "listening" | "speaking" | "thinking">("idle")
   const [speakingLevel, setSpeakingLevel] = useState(0)
   const [transcript, setTranscript] = useState("")
@@ -363,16 +365,36 @@ export function JaraVoiceCall({ config, onEnd, onTranscript }: JaraVoiceCallProp
   return (
     <div className="flex flex-col h-full">
       {/* Avatar stage */}
-      <div className="flex-1 flex flex-col items-center justify-center gap-6 p-6 bg-gradient-to-b from-background to-muted/30">
-        <JaraAvatar
-          face={config?.face || "friendly"}
-          background={config?.background || "gradient-emerald"}
-          theme={config?.theme || "light"}
-          mood={jaraMood}
-          speakingLevel={speakingLevel}
-          size={220}
-          colors={(() => { try { return config?.colors ? JSON.parse(typeof config.colors === "string" ? config.colors : JSON.stringify(config.colors)) : null } catch { return null } })()}
-        />
+      <div className="flex-1 flex flex-col items-center justify-center gap-5 p-6 bg-gradient-to-b from-background to-muted/30">
+        {config?.avatarStyle === "classic" ? (
+          <JaraAvatar
+            face={config?.face || "friendly"}
+            background={config?.background || "gradient-emerald"}
+            theme={config?.theme || "light"}
+            mood={jaraMood}
+            speakingLevel={speakingLevel}
+            size={220}
+            colors={(() => { try { return config?.colors ? JSON.parse(typeof config.colors === "string" ? config.colors : JSON.stringify(config.colors)) : null } catch { return null } })()}
+          />
+        ) : (
+          <JaraOfficeAvatar
+            mood={jaraMood}
+            speakingLevel={speakingLevel}
+            lowResource={lowResourceAvatar}
+            transcriptionOn={voiceReady && !muted}
+            recordingOn={false}
+            size="md"
+          />
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-[11px] h-6 px-2 text-muted-foreground"
+          onClick={() => setLowResourceAvatar((v) => !v)}
+        >
+          {lowResourceAvatar ? "Switch to animated avatar" : "Low-resource avatar mode"}
+        </Button>
 
         <div className="text-center space-y-1">
           <h3 className="font-semibold text-lg flex items-center justify-center gap-2">
