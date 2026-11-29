@@ -77,7 +77,7 @@ test.describe('two-browser WebRTC calling', () => {
 
     // Blocked-user call rejection: Bob blocks Alice via REST API
     const blockRes = await bobPage.request.post('/api/blocks', {
-      data: { userId: alice.id },
+      data: { toId: alice.id },
     })
     expect(blockRes.ok()).toBe(true)
 
