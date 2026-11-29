@@ -143,11 +143,11 @@ function hmacTurnCredential(secret, ttlSeconds = 600, label = 'verify') {
   return { username, password }
 }
 
-function sendUdpExchange(sock, host, port, packet, timeoutMs = 4000) {
+function sendUdpExchange(sock, host, port, packet, label = 'req', timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       sock.off('message', onMsg)
-      reject(new Error(`UDP TURN timeout waiting for response from ${host}:${port}`))
+      reject(new Error(`UDP TURN timeout during ${label} waiting for response from ${host}:${port}`))
     }, timeoutMs)
     function onMsg(msg) {
       clearTimeout(timer)
@@ -165,12 +165,12 @@ function sendUdpExchange(sock, host, port, packet, timeoutMs = 4000) {
   })
 }
 
-function sendTcpExchange(conn, packet, timeoutMs = 4000) {
+function sendTcpExchange(conn, packet, label = 'req', timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     let acc = Buffer.alloc(0)
     const timer = setTimeout(() => {
       conn.off('data', onData)
-      reject(new Error('TCP TURN timeout waiting for response'))
+      reject(new Error(`TCP TURN timeout during ${label} waiting for response`))
     }, timeoutMs)
     function onData(chunk) {
       acc = Buffer.concat([acc, chunk])
@@ -194,97 +194,124 @@ function sendTcpExchange(conn, packet, timeoutMs = 4000) {
   })
 }
 
+async function openClient(transport, host, port) {
+  if (transport === 'udp') {
+    const sock = dgram.createSocket('udp4')
+    await new Promise((r) => (host === '127.0.0.1' ? sock.bind(0, '127.0.0.1', r) : sock.bind(0, r)))
+    return {
+      exchange: (pkt, label) => sendUdpExchange(sock, host, port, pkt, label),
+      close: () => { try { sock.close() } catch {} },
+    }
+  }
+  const conn = await new Promise((resolve, reject) => {
+    const s = net.createConnection({ host, port }, () => resolve(s))
+    s.once('error', reject)
+  })
+  return {
+    exchange: (pkt, label) => sendTcpExchange(conn, pkt, label),
+    close: () => { try { conn.destroy() } catch {} },
+  }
+}
+
 async function verifyTransport(transport, opts) {
   const { host, port, username, password, minPort, maxPort, authSecret } = opts
   const udpTransportAttr = Buffer.from([17, 0, 0, 0]) // UDP
 
-  let udpSock = null
-  let tcpConn = null
-  const exchange = async (pkt) => {
-    if (transport === 'udp') return sendUdpExchange(udpSock, host, port, pkt)
-    return sendTcpExchange(tcpConn, pkt)
-  }
-
+  // Negative auth probes run on their own isolated socket/connection so that
+  // Coturn closing a failed-auth session never poisons the valid allocation 5-tuple.
+  const negClient = await openClient(transport, host, port)
+  let challengeRealm = null
+  let challengeNonce = null
   try {
-    if (transport === 'udp') {
-      udpSock = dgram.createSocket('udp4')
-      await new Promise((r) => (host === '127.0.0.1' ? udpSock.bind(0, '127.0.0.1', r) : udpSock.bind(0, r)))
-    } else {
-      tcpConn = await new Promise((resolve, reject) => {
-        const s = net.createConnection({ host, port }, () => resolve(s))
-        s.once('error', reject)
-      })
-    }
-
     // 1. Unauthenticated Allocate -> 401 + REALM + NONCE
     const req1 = buildStunMessage(MSG_ALLOCATE_REQ, [[ATTR_REQUESTED_TRANSPORT, udpTransportAttr]])
-    const res1 = parseStunMessage(await exchange(req1.packet))
+    const res1 = parseStunMessage(await negClient.exchange(req1.packet, 'step1-unauth-challenge'))
     if (res1.msgType !== MSG_ALLOCATE_ERR || res1.errorCode !== 401 || !res1.realm || !res1.nonce) {
       throw new Error(`[${transport}] Expected 401 challenge with realm+nonce, got type=0x${res1.msgType.toString(16)} err=${res1.errorCode}`)
     }
+    challengeRealm = res1.realm
+    challengeNonce = res1.nonce
 
     // 2. Wrong password -> must still be rejected with 401
-    const badKey = longTermKey(username, res1.realm, 'definitely-wrong-password')
+    const badKey = longTermKey(username, challengeRealm, 'definitely-wrong-password')
     const reqBad = buildStunMessage(
       MSG_ALLOCATE_REQ,
       [
         [ATTR_REQUESTED_TRANSPORT, udpTransportAttr],
         [ATTR_USERNAME, Buffer.from(username)],
-        [ATTR_REALM, Buffer.from(res1.realm)],
-        [ATTR_NONCE, Buffer.from(res1.nonce)],
+        [ATTR_REALM, Buffer.from(challengeRealm)],
+        [ATTR_NONCE, Buffer.from(challengeNonce)],
       ],
       badKey,
     )
-    const resBad = parseStunMessage(await exchange(reqBad.packet))
+    const resBad = parseStunMessage(await negClient.exchange(reqBad.packet, 'step2-wrong-password'))
     if (resBad.msgType !== MSG_ALLOCATE_ERR || resBad.errorCode !== 401) {
       throw new Error(`[${transport}] Wrong password was not rejected with 401 (got type=0x${resBad.msgType.toString(16)} err=${resBad.errorCode})`)
     }
+  } finally {
+    negClient.close()
+  }
 
-    // 3. Expired time-limited HMAC credential -> must be rejected with 401
-    if (authSecret) {
+  // 3. Expired time-limited HMAC credential (isolated socket) -> must be rejected with 401
+  if (authSecret) {
+    const expClient = await openClient(transport, host, port)
+    try {
+      const reqC = buildStunMessage(MSG_ALLOCATE_REQ, [[ATTR_REQUESTED_TRANSPORT, udpTransportAttr]])
+      const resC = parseStunMessage(await expClient.exchange(reqC.packet, 'step3-challenge'))
       const expCred = hmacTurnCredential(authSecret, -300, 'expired')
-      const expKey = longTermKey(expCred.username, res1.realm, expCred.password)
+      const expKey = longTermKey(expCred.username, resC.realm || challengeRealm, expCred.password)
       const reqExp = buildStunMessage(
         MSG_ALLOCATE_REQ,
         [
           [ATTR_REQUESTED_TRANSPORT, udpTransportAttr],
           [ATTR_USERNAME, Buffer.from(expCred.username)],
-          [ATTR_REALM, Buffer.from(res1.realm)],
-          [ATTR_NONCE, Buffer.from(res1.nonce)],
+          [ATTR_REALM, Buffer.from(resC.realm || challengeRealm)],
+          [ATTR_NONCE, Buffer.from(resC.nonce || challengeNonce)],
         ],
         expKey,
       )
-      const resExp = parseStunMessage(await exchange(reqExp.packet))
+      const resExp = parseStunMessage(await expClient.exchange(reqExp.packet, 'step3-expired-hmac'))
       if (resExp.msgType !== MSG_ALLOCATE_ERR || resExp.errorCode !== 401) {
         throw new Error(`[${transport}] Expired HMAC credential was not rejected with 401`)
       }
+    } finally {
+      expClient.close()
+    }
+  }
+
+  // 4-6. Fresh clean socket/connection for authenticated Allocate -> CreatePermission -> Refresh(0)
+  const client = await openClient(transport, host, port)
+  try {
+    const reqC2 = buildStunMessage(MSG_ALLOCATE_REQ, [[ATTR_REQUESTED_TRANSPORT, udpTransportAttr]])
+    const resC2 = parseStunMessage(await client.exchange(reqC2.packet, 'step4-fresh-challenge'))
+    if (resC2.msgType !== MSG_ALLOCATE_ERR || resC2.errorCode !== 401 || !resC2.realm || !resC2.nonce) {
+      throw new Error(`[${transport}] Expected fresh 401 challenge, got type=0x${resC2.msgType.toString(16)} err=${resC2.errorCode}`)
     }
 
-    // 4. Valid authenticated Allocate -> 0x0103 + XOR-RELAYED-ADDRESS inside [minPort, maxPort]
     const activeCred = authSecret ? hmacTurnCredential(authSecret, 600, 'coturn-verify') : { username, password }
-    const goodKey = longTermKey(activeCred.username, res1.realm, activeCred.password)
-    let activeNonce = resBad.nonce || res1.nonce
-    const doAuthRequest = async (msgType, baseAttrs) => {
+    const goodKey = longTermKey(activeCred.username, resC2.realm, activeCred.password)
+    let activeNonce = resC2.nonce
+    const doAuthRequest = async (msgType, baseAttrs, label) => {
       const mk = (nonce) =>
         buildStunMessage(
           msgType,
           [
             ...baseAttrs,
             [ATTR_USERNAME, Buffer.from(activeCred.username)],
-            [ATTR_REALM, Buffer.from(res1.realm)],
+            [ATTR_REALM, Buffer.from(resC2.realm)],
             [ATTR_NONCE, Buffer.from(nonce)],
           ],
           goodKey,
         )
-      let res = parseStunMessage(await exchange(mk(activeNonce).packet))
+      let res = parseStunMessage(await client.exchange(mk(activeNonce).packet, label))
       if (res.errorCode === 438 && res.nonce) {
         activeNonce = res.nonce
-        res = parseStunMessage(await exchange(mk(activeNonce).packet))
+        res = parseStunMessage(await client.exchange(mk(activeNonce).packet, `${label}-retry438`))
       }
       if (res.nonce) activeNonce = res.nonce
       return res
     }
-    const resOk = await doAuthRequest(MSG_ALLOCATE_REQ, [[ATTR_REQUESTED_TRANSPORT, udpTransportAttr]])
+    const resOk = await doAuthRequest(MSG_ALLOCATE_REQ, [[ATTR_REQUESTED_TRANSPORT, udpTransportAttr]], 'step4-allocate')
     if (resOk.msgType !== MSG_ALLOCATE_OK || !resOk.relayedAddress) {
       throw new Error(`[${transport}] Authenticated Allocate failed: type=0x${resOk.msgType.toString(16)} err=${resOk.errorCode}`)
     }
@@ -298,22 +325,25 @@ async function verifyTransport(transport, opts) {
 
     // 5. CreatePermission for RFC 5737 TEST-NET-3 public peer IPv4 (avoids Coturn's RFC1918/loopback SSRF filter)
     const peerIp = host === '127.0.0.1' ? '127.0.0.1' : '203.0.113.10'
-    const resPerm = await doAuthRequest(MSG_CREATE_PERM_REQ, [[ATTR_XOR_PEER_ADDRESS, encodeXorAddress(peerIp, 50000)]])
+    const resPerm = await doAuthRequest(
+      MSG_CREATE_PERM_REQ,
+      [[ATTR_XOR_PEER_ADDRESS, encodeXorAddress(peerIp, 50000)]],
+      'step5-create-permission',
+    )
     if (resPerm.msgType !== MSG_CREATE_PERM_OK) {
       throw new Error(`[${transport}] CreatePermission failed: type=0x${resPerm.msgType.toString(16)} err=${resPerm.errorCode}`)
     }
 
     // 6. Refresh LIFETIME=0 -> clean deallocation
     const zeroLife = Buffer.alloc(4)
-    const resRef = await doAuthRequest(MSG_REFRESH_REQ, [[ATTR_LIFETIME, zeroLife]])
+    const resRef = await doAuthRequest(MSG_REFRESH_REQ, [[ATTR_LIFETIME, zeroLife]], 'step6-refresh-zero')
     if (resRef.msgType !== MSG_REFRESH_OK) {
       throw new Error(`[${transport}] Refresh(0) deallocation failed: type=0x${resRef.msgType.toString(16)} err=${resRef.errorCode}`)
     }
 
-    return { transport, realm: res1.realm, relayIp, relayPort, lifetime: resOk.lifetime, mappedAddress: resOk.mappedAddress }
+    return { transport, realm: resC2.realm, relayIp, relayPort, lifetime: resOk.lifetime, mappedAddress: resOk.mappedAddress }
   } finally {
-    if (udpSock) udpSock.close()
-    if (tcpConn) tcpConn.destroy()
+    client.close()
   }
 }
 
