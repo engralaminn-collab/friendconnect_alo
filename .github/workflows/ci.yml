@@ -416,24 +416,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          HOST_IP=$(hostname -I | awk '{print $1}')
+          echo "Starting Coturn on HOST_IP=${HOST_IP}"
           docker run -d --name fc-ci-coturn --network host \
             coturn/coturn:4.19.2-r0@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f \
-            -n --log-file=stdout --listening-port=3478 --listening-ip=127.0.0.1 \
-            --relay-ip=127.0.0.1 --min-port=49160 --max-port=49200 \
-            --realm=friendconnect --lt-cred-mech --allow-loopback-peers \
+            -n --log-file=stdout --listening-port=3478 --listening-ip="${HOST_IP}" \
+            --relay-ip="${HOST_IP}" --external-ip="${HOST_IP}" \
+            --min-port=49160 --max-port=49200 --realm=friendconnect --lt-cred-mech \
+            --allow-loopback-peers --no-tls --no-dtls \
             --user=friendconnect:ci-turn-secret-pass
-          sleep 2
-          TURN_HOST=127.0.0.1 TURN_PORT=3478 TURN_USERNAME=friendconnect \
+          sleep 3
+          docker ps --filter name=fc-ci-coturn
+          if ! TURN_HOST="${HOST_IP}" TURN_PORT=3478 TURN_USERNAME=friendconnect \
             TURN_PASSWORD=ci-turn-secret-pass TURN_REALM=friendconnect \
             TURN_MIN_PORT=49160 TURN_MAX_PORT=49200 \
-            node scripts/coturn-verify.mjs 2>&1 | tee coturn-verify.log
+            node scripts/coturn-verify.mjs 2>&1 | tee coturn-verify.log; then
+            echo "--- coturn container logs ---" >> coturn-verify.log
+            docker logs fc-ci-coturn 2>&1 | tail -30 >> coturn-verify.log || true
+            exit 1
+          fi
           echo "--- Restarting Coturn container to verify recovery ---"
           docker restart fc-ci-coturn
-          sleep 2
-          TURN_HOST=127.0.0.1 TURN_PORT=3478 TURN_USERNAME=friendconnect \
+          sleep 3
+          if ! TURN_HOST="${HOST_IP}" TURN_PORT=3478 TURN_USERNAME=friendconnect \
             TURN_PASSWORD=ci-turn-secret-pass TURN_REALM=friendconnect \
             TURN_MIN_PORT=49160 TURN_MAX_PORT=49200 \
-            node scripts/coturn-verify.mjs 2>&1 | tee -a coturn-verify.log
+            node scripts/coturn-verify.mjs 2>&1 | tee -a coturn-verify.log; then
+            echo "--- coturn container logs after restart ---" >> coturn-verify.log
+            docker logs fc-ci-coturn 2>&1 | tail -30 >> coturn-verify.log || true
+            exit 1
+          fi
 
       - name: Report Coturn verification failures as annotations
         if: steps.coturnverify.outcome == 'failure'

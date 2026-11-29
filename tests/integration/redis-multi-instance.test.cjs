@@ -125,10 +125,12 @@ test(
     const instA = runTsxSnippet(
       `
       import { rateLimit, closeCache } from './src/lib/cache'
-      const a1 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
-      const a2 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
-      await closeCache()
-      console.log(JSON.stringify({ a1, a2 }))
+      ;(async () => {
+        const a1 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
+        const a2 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
+        await closeCache()
+        console.log(JSON.stringify({ a1, a2 }))
+      })()
       `,
       { REDIS_URL },
     )
@@ -138,10 +140,12 @@ test(
     const instB = runTsxSnippet(
       `
       import { rateLimit, closeCache } from './src/lib/cache'
-      const b3 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
-      const b4 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
-      await closeCache()
-      console.log(JSON.stringify({ b3, b4 }))
+      ;(async () => {
+        const b3 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
+        const b4 = await rateLimit(${JSON.stringify(rlKey)}, 3, 60)
+        await closeCache()
+        console.log(JSON.stringify({ b3, b4 }))
+      })()
       `,
       { REDIS_URL },
     )
@@ -154,11 +158,13 @@ test(
       `
       import { generateTotpSecret, generateTotpCode, verifyTotpOnce } from './src/lib/two-factor'
       import { closeCache } from './src/lib/cache'
-      const secret = generateTotpSecret()
-      const code = generateTotpCode(secret)
-      const ok = await verifyTotpOnce(${JSON.stringify(totpUserId)}, code, secret)
-      await closeCache()
-      console.log(JSON.stringify({ secret, code, ok }))
+      ;(async () => {
+        const secret = generateTotpSecret()
+        const code = generateTotpCode(secret)
+        const ok = await verifyTotpOnce(${JSON.stringify(totpUserId)}, code, secret)
+        await closeCache()
+        console.log(JSON.stringify({ secret, code, ok }))
+      })()
       `,
       { REDIS_URL },
     )
@@ -168,9 +174,11 @@ test(
       `
       import { verifyTotpOnce } from './src/lib/two-factor'
       import { closeCache } from './src/lib/cache'
-      const replay = await verifyTotpOnce(${JSON.stringify(totpUserId)}, ${JSON.stringify(totpA.code)}, ${JSON.stringify(totpA.secret)})
-      await closeCache()
-      console.log(JSON.stringify({ replay }))
+      ;(async () => {
+        const replay = await verifyTotpOnce(${JSON.stringify(totpUserId)}, ${JSON.stringify(totpA.code)}, ${JSON.stringify(totpA.secret)})
+        await closeCache()
+        console.log(JSON.stringify({ replay }))
+      })()
       `,
       { REDIS_URL },
     )
@@ -181,15 +189,17 @@ test(
     const lockRace = runTsxSnippet(
       `
       import { getCache, closeCache } from './src/lib/cache'
-      const c = getCache()
-      const first = await c.setNx(${JSON.stringify(lockKey)}, 'owner-A', 15)
-      const second = await c.setNx(${JSON.stringify(lockKey)}, 'owner-B', 15)
-      const wrongRelease = await c.releaseLock(${JSON.stringify(lockKey)}, 'owner-B')
-      const rightRelease = await c.releaseLock(${JSON.stringify(lockKey)}, 'owner-A')
-      const reacquire = await c.setNx(${JSON.stringify(lockKey)}, 'owner-B', 15)
-      await c.releaseLock(${JSON.stringify(lockKey)}, 'owner-B')
-      await closeCache()
-      console.log(JSON.stringify({ first, second, wrongRelease, rightRelease, reacquire }))
+      ;(async () => {
+        const c = getCache()
+        const first = await c.setNx(${JSON.stringify(lockKey)}, 'owner-A', 15)
+        const second = await c.setNx(${JSON.stringify(lockKey)}, 'owner-B', 15)
+        const wrongRelease = await c.releaseLock(${JSON.stringify(lockKey)}, 'owner-B')
+        const rightRelease = await c.releaseLock(${JSON.stringify(lockKey)}, 'owner-A')
+        const reacquire = await c.setNx(${JSON.stringify(lockKey)}, 'owner-B', 15)
+        await c.releaseLock(${JSON.stringify(lockKey)}, 'owner-B')
+        await closeCache()
+        console.log(JSON.stringify({ first, second, wrongRelease, rightRelease, reacquire }))
+      })()
       `,
       { REDIS_URL },
     )

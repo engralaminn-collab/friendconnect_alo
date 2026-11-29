@@ -285,11 +285,12 @@ async function verifyTransport(transport, opts) {
       throw new Error(`[${transport}] Allocation lifetime invalid: ${resOk.lifetime}`)
     }
 
-    // 5. CreatePermission for peer 127.0.0.1
+    // 5. CreatePermission for peer IP (use allocated relayIp or target host IPv4)
+    const peerIp = /^\d+\.\d+\.\d+\.\d+$/.test(relayIp) ? relayIp : '127.0.0.1'
     const reqPerm = buildStunMessage(
       MSG_CREATE_PERM_REQ,
       [
-        [ATTR_XOR_PEER_ADDRESS, encodeXorAddress('127.0.0.1', 50000)],
+        [ATTR_XOR_PEER_ADDRESS, encodeXorAddress(peerIp, 50000)],
         [ATTR_USERNAME, Buffer.from(activeCred.username)],
         [ATTR_REALM, Buffer.from(res1.realm)],
         [ATTR_NONCE, Buffer.from(res1.nonce)],
