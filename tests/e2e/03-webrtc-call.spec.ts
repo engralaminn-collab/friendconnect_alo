@@ -64,9 +64,11 @@ test.describe('two-browser WebRTC calling', () => {
     await bobPage.getByTestId('incoming-call-accept').click()
     await expect(bobPage.getByTestId('call-view')).toBeVisible({ timeout: 15_000 })
 
-    // Wait for real ICE + DTLS peer connection on both browsers
-    await expect(alicePage.getByTestId('call-status')).toContainText('Connected', { timeout: 25_000 })
-    await expect(bobPage.getByTestId('call-status')).toContainText('Connected', { timeout: 25_000 })
+    // Wait for real ICE + DTLS RTCPeerConnection state === "connected" on both browsers
+    await expect(alicePage.getByTestId('call-view')).toHaveAttribute('data-connection-state', 'connected', { timeout: 25_000 })
+    await expect(bobPage.getByTestId('call-view')).toHaveAttribute('data-connection-state', 'connected', { timeout: 25_000 })
+    await expect(alicePage.getByTestId('call-status')).toContainText('Connected', { timeout: 10_000 })
+    await expect(bobPage.getByTestId('call-status')).toContainText('Connected', { timeout: 10_000 })
 
     // Alice hangs up -> both CallViews tear down
     await alicePage.getByTestId('call-end').click()

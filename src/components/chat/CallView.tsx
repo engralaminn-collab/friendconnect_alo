@@ -49,7 +49,10 @@ export function CallView({
   const [videoOn, setVideoOn] = useState(call.callType === "video")
   const [seconds, setSeconds] = useState(0)
   const [status, setStatus] = useState<string>("Connecting…")
+  const [connState, setConnState] = useState<string>("new")
   const [error, setError] = useState<string | null>(null)
+  const remoteOfferRef = useRef<RTCSessionDescriptionInit | null | undefined>(remoteOffer)
+  useEffect(() => { remoteOfferRef.current = remoteOffer }, [remoteOffer])
   const [presentation, setPresentation] = useState<any>(null)
   const isJaraPeer = call.peer.id === 'jara-ai-system-001' || /jara/i.test(call.peer.name || '')
 
@@ -80,6 +83,7 @@ export function CallView({
           },
           onStateChange: (state) => {
             if (cancelled) return
+            setConnState(state)
             const map: Record<string, string> = {
               "new": "Connecting…",
               "connecting": "Connecting…",
@@ -108,6 +112,64 @@ export function CallView({
           localVideoRef.current.play().catch(() => {})
         }
 
+        let answerApplied = false
+        let offerApplied = false
+
+        const applyCalleeOffer = async (offerSdp: RTCSessionDescriptionInit) => {
+          if (offerApplied || cancelled) return
+          offerApplied = true
+          const answer = await mgr.acceptOffer(offerSdp)
+          if (cancelled) return
+          socket.emit("call:answer", {
+            toUserId: call.peer.id,
+            callId: call.callId,
+            answer,
+          })
+          setStatus("Connecting…")
+        }
+
+        // Listen for remote ICE candidates, offer (if callee receives it after mount), answer (if caller), and end
+        const onIce = (data: { callId: string; fromUserId: string; candidate: RTCIceCandidateInit }) => {
+          if (data.callId !== call.callId || !data.candidate) return
+          mgr.addIceCandidate(data.candidate)
+        }
+        const onOffer = (data: { callId: string; offer?: RTCSessionDescriptionInit; sdp?: RTCSessionDescriptionInit }) => {
+          if (call.role !== "callee" || data.callId !== call.callId) return
+          const offerSdp = data.offer || data.sdp
+          if (offerSdp) applyCalleeOffer(offerSdp).catch(() => {})
+        }
+        const onAnswer = (data: { callId: string; fromUserId: string; answer?: RTCSessionDescriptionInit; sdp?: RTCSessionDescriptionInit }) => {
+          if (call.role !== "caller" || data.callId !== call.callId || answerApplied) return
+          const answerSdp = data.answer || data.sdp
+          if (!answerSdp) return
+          answerApplied = true
+          mgr.receiveAnswer(answerSdp).catch(() => {})
+          setStatus("Connecting…")
+        }
+        const onEnded = (data: { callId: string; fromUserId: string }) => {
+          if (data.callId !== call.callId) return
+          releasePresentation('completed')
+          cleanup()
+          onEndRef.current()
+        }
+        socket.on("call:ice-candidate", onIce)
+        socket.on("call:offer", onOffer)
+        socket.on("call:answer", onAnswer)
+        socket.on("call:accepted", onAnswer)
+        socket.on("call:ended", onEnded)
+        socket.on("call:rejected", onEnded)
+
+        function cleanup() {
+          socket.off("call:ice-candidate", onIce)
+          socket.off("call:offer", onOffer)
+          socket.off("call:answer", onAnswer)
+          socket.off("call:accepted", onAnswer)
+          socket.off("call:ended", onEnded)
+          socket.off("call:rejected", onEnded)
+        }
+        // Store cleanup on the mgr so end() can call it
+        ;(mgr as any)._cleanup = cleanup
+
         if (call.role === "caller") {
           // Caller: create offer and send
           const offer = await mgr.createOffer()
@@ -119,51 +181,10 @@ export function CallView({
             offer,
           })
           setStatus("Ringing…")
-        } else if (remoteOffer) {
+        } else if (remoteOfferRef.current) {
           // Callee: accept the offer and send answer
-          const answer = await mgr.acceptOffer(remoteOffer)
-          if (cancelled) return
-          socket.emit("call:answer", {
-            toUserId: call.peer.id,
-            callId: call.callId,
-            answer,
-          })
-          setStatus("Connected")
+          await applyCalleeOffer(remoteOfferRef.current)
         }
-
-        // Listen for remote ICE candidates, answer (if caller), and end
-        const onIce = (data: { callId: string; fromUserId: string; candidate: RTCIceCandidateInit }) => {
-          if (data.callId !== call.callId || !data.candidate) return
-          mgr.addIceCandidate(data.candidate)
-        }
-        const onAnswer = (data: { callId: string; fromUserId: string; answer?: RTCSessionDescriptionInit; sdp?: RTCSessionDescriptionInit }) => {
-          if (data.callId !== call.callId) return
-          const answerSdp = data.answer || data.sdp
-          if (!answerSdp) return
-          mgr.receiveAnswer(answerSdp)
-          setStatus("Connected")
-        }
-        const onEnded = (data: { callId: string; fromUserId: string }) => {
-          if (data.callId !== call.callId) return
-          releasePresentation('completed')
-          cleanup()
-          onEndRef.current()
-        }
-        socket.on("call:ice-candidate", onIce)
-        socket.on("call:answer", onAnswer)
-        socket.on("call:accepted", onAnswer)
-        socket.on("call:ended", onEnded)
-        socket.on("call:rejected", onEnded)
-
-        function cleanup() {
-          socket.off("call:ice-candidate", onIce)
-          socket.off("call:answer", onAnswer)
-          socket.off("call:accepted", onAnswer)
-          socket.off("call:ended", onEnded)
-          socket.off("call:rejected", onEnded)
-        }
-        // Store cleanup on the mgr so end() can call it
-        ;(mgr as any)._cleanup = cleanup
       } catch (e: any) {
         if (cancelled) return
         setError(e?.message || "Failed to start call")
@@ -179,7 +200,7 @@ export function CallView({
       if ((mgr as any)?._cleanup) (mgr as any)._cleanup()
       if (mgr) mgr.end()
     }
-  }, [call.callId, call.peer.id, call.role, call.callType, socket, remoteOffer, releasePresentation])
+  }, [call.callId, call.peer.id, call.role, call.callType, socket, releasePresentation])
 
   // Resolve per-session Jara presentation (server-authorized, per-call isolation)
   useEffect(() => {
@@ -226,7 +247,7 @@ export function CallView({
   const isVideo = call.callType === "video" && videoOn
 
   return (
-    <div data-testid="call-view" data-call-status={status} className="fixed inset-0 z-50 bg-zinc-950 text-white flex flex-col">
+    <div data-testid="call-view" data-call-status={status} data-connection-state={connState} className="fixed inset-0 z-50 bg-zinc-950 text-white flex flex-col">
       {/* Remote video (full-screen) */}
       {isVideo && !isJaraPeer && (
         <video

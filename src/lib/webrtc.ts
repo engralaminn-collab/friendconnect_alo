@@ -62,6 +62,8 @@ export class WebRTCManager {
   private pc: RTCPeerConnection | null = null
   private localStream: MediaStream | null = null
   private remoteStream: MediaStream | null = null
+  private pendingIce: RTCIceCandidateInit[] = []
+  private remoteDescSet = false
   private socket: any
   private targetUserId: string
   private callType: CallType
@@ -139,6 +141,8 @@ export class WebRTCManager {
   async acceptOffer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit> {
     if (!this.pc) throw new Error("PC not initialized")
     await this.pc.setRemoteDescription(offer)
+    this.remoteDescSet = true
+    await this.flushPendingIce()
     const answer = await this.pc.createAnswer()
     await this.pc.setLocalDescription(answer)
     return answer
@@ -147,10 +151,28 @@ export class WebRTCManager {
   async receiveAnswer(answer: RTCSessionDescriptionInit): Promise<void> {
     if (!this.pc) throw new Error("PC not initialized")
     await this.pc.setRemoteDescription(answer)
+    this.remoteDescSet = true
+    await this.flushPendingIce()
+  }
+
+  private async flushPendingIce(): Promise<void> {
+    if (!this.pc || !this.pendingIce.length) return
+    const queued = this.pendingIce.splice(0)
+    for (const c of queued) {
+      try {
+        await this.pc.addIceCandidate(c)
+      } catch {
+        // Ignore stale candidates
+      }
+    }
   }
 
   async addIceCandidate(candidate: RTCIceCandidateInit): Promise<void> {
     if (!this.pc) throw new Error("PC not initialized")
+    if (!this.remoteDescSet) {
+      this.pendingIce.push(candidate)
+      return
+    }
     try {
       await this.pc.addIceCandidate(candidate)
     } catch {
