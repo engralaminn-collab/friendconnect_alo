@@ -156,11 +156,12 @@ test(
     const totpUserId = `totp-user-${nonce}`
     const totpA = runTsxSnippet(
       `
-      import { generateTotpSecret, generateTotpCode, verifyTotpOnce } from './src/lib/two-factor'
+      import { generateTwoFactorSecret, generateTotp } from './src/lib/totp'
+      import { verifyTotpOnce } from './src/lib/two-factor'
       import { closeCache } from './src/lib/cache'
       ;(async () => {
-        const secret = generateTotpSecret()
-        const code = generateTotpCode(secret)
+        const secret = generateTwoFactorSecret()
+        const code = generateTotp(secret)
         const ok = await verifyTotpOnce(${JSON.stringify(totpUserId)}, code, secret)
         await closeCache()
         console.log(JSON.stringify({ secret, code, ok }))

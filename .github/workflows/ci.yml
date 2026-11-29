@@ -429,8 +429,8 @@ jobs:
             TURN_PASSWORD=ci-turn-secret-pass TURN_REALM=friendconnect \
             TURN_MIN_PORT=49160 TURN_MAX_PORT=49200 \
             node scripts/coturn-verify.mjs 2>&1 | tee coturn-verify.log; then
-            echo "--- coturn container logs ---" >> coturn-verify.log
-            docker logs fc-ci-coturn 2>&1 | tail -30 >> coturn-verify.log || true
+            echo "--- coturn container logs (tail 10) ---" >> coturn-verify.log
+            docker logs fc-ci-coturn 2>&1 | tail -10 >> coturn-verify.log || true
             exit 1
           fi
           echo "--- Restarting Coturn container to verify recovery ---"
@@ -440,8 +440,8 @@ jobs:
             TURN_PASSWORD=ci-turn-secret-pass TURN_REALM=friendconnect \
             TURN_MIN_PORT=49160 TURN_MAX_PORT=49200 \
             node scripts/coturn-verify.mjs 2>&1 | tee -a coturn-verify.log; then
-            echo "--- coturn container logs after restart ---" >> coturn-verify.log
-            docker logs fc-ci-coturn 2>&1 | tail -30 >> coturn-verify.log || true
+            echo "--- coturn container logs after restart (tail 10) ---" >> coturn-verify.log
+            docker logs fc-ci-coturn 2>&1 | tail -10 >> coturn-verify.log || true
             exit 1
           fi
 

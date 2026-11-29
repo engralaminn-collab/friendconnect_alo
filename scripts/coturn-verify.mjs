@@ -208,7 +208,7 @@ async function verifyTransport(transport, opts) {
   try {
     if (transport === 'udp') {
       udpSock = dgram.createSocket('udp4')
-      await new Promise((r) => udpSock.bind(0, '127.0.0.1', r))
+      await new Promise((r) => (host === '127.0.0.1' ? udpSock.bind(0, '127.0.0.1', r) : udpSock.bind(0, r)))
     } else {
       tcpConn = await new Promise((resolve, reject) => {
         const s = net.createConnection({ host, port }, () => resolve(s))
@@ -263,17 +263,28 @@ async function verifyTransport(transport, opts) {
     // 4. Valid authenticated Allocate -> 0x0103 + XOR-RELAYED-ADDRESS inside [minPort, maxPort]
     const activeCred = authSecret ? hmacTurnCredential(authSecret, 600, 'coturn-verify') : { username, password }
     const goodKey = longTermKey(activeCred.username, res1.realm, activeCred.password)
-    const reqOk = buildStunMessage(
-      MSG_ALLOCATE_REQ,
-      [
-        [ATTR_REQUESTED_TRANSPORT, udpTransportAttr],
-        [ATTR_USERNAME, Buffer.from(activeCred.username)],
-        [ATTR_REALM, Buffer.from(res1.realm)],
-        [ATTR_NONCE, Buffer.from(res1.nonce)],
-      ],
-      goodKey,
-    )
-    const resOk = parseStunMessage(await exchange(reqOk.packet))
+    let activeNonce = resBad.nonce || res1.nonce
+    const doAuthRequest = async (msgType, baseAttrs) => {
+      const mk = (nonce) =>
+        buildStunMessage(
+          msgType,
+          [
+            ...baseAttrs,
+            [ATTR_USERNAME, Buffer.from(activeCred.username)],
+            [ATTR_REALM, Buffer.from(res1.realm)],
+            [ATTR_NONCE, Buffer.from(nonce)],
+          ],
+          goodKey,
+        )
+      let res = parseStunMessage(await exchange(mk(activeNonce).packet))
+      if (res.errorCode === 438 && res.nonce) {
+        activeNonce = res.nonce
+        res = parseStunMessage(await exchange(mk(activeNonce).packet))
+      }
+      if (res.nonce) activeNonce = res.nonce
+      return res
+    }
+    const resOk = await doAuthRequest(MSG_ALLOCATE_REQ, [[ATTR_REQUESTED_TRANSPORT, udpTransportAttr]])
     if (resOk.msgType !== MSG_ALLOCATE_OK || !resOk.relayedAddress) {
       throw new Error(`[${transport}] Authenticated Allocate failed: type=0x${resOk.msgType.toString(16)} err=${resOk.errorCode}`)
     }
@@ -285,36 +296,16 @@ async function verifyTransport(transport, opts) {
       throw new Error(`[${transport}] Allocation lifetime invalid: ${resOk.lifetime}`)
     }
 
-    // 5. CreatePermission for peer IP (use allocated relayIp or target host IPv4)
-    const peerIp = /^\d+\.\d+\.\d+\.\d+$/.test(relayIp) ? relayIp : '127.0.0.1'
-    const reqPerm = buildStunMessage(
-      MSG_CREATE_PERM_REQ,
-      [
-        [ATTR_XOR_PEER_ADDRESS, encodeXorAddress(peerIp, 50000)],
-        [ATTR_USERNAME, Buffer.from(activeCred.username)],
-        [ATTR_REALM, Buffer.from(res1.realm)],
-        [ATTR_NONCE, Buffer.from(res1.nonce)],
-      ],
-      goodKey,
-    )
-    const resPerm = parseStunMessage(await exchange(reqPerm.packet))
+    // 5. CreatePermission for RFC 5737 TEST-NET-3 public peer IPv4 (avoids Coturn's RFC1918/loopback SSRF filter)
+    const peerIp = host === '127.0.0.1' ? '127.0.0.1' : '203.0.113.10'
+    const resPerm = await doAuthRequest(MSG_CREATE_PERM_REQ, [[ATTR_XOR_PEER_ADDRESS, encodeXorAddress(peerIp, 50000)]])
     if (resPerm.msgType !== MSG_CREATE_PERM_OK) {
       throw new Error(`[${transport}] CreatePermission failed: type=0x${resPerm.msgType.toString(16)} err=${resPerm.errorCode}`)
     }
 
     // 6. Refresh LIFETIME=0 -> clean deallocation
     const zeroLife = Buffer.alloc(4)
-    const reqRef = buildStunMessage(
-      MSG_REFRESH_REQ,
-      [
-        [ATTR_LIFETIME, zeroLife],
-        [ATTR_USERNAME, Buffer.from(activeCred.username)],
-        [ATTR_REALM, Buffer.from(res1.realm)],
-        [ATTR_NONCE, Buffer.from(res1.nonce)],
-      ],
-      goodKey,
-    )
-    const resRef = parseStunMessage(await exchange(reqRef.packet))
+    const resRef = await doAuthRequest(MSG_REFRESH_REQ, [[ATTR_LIFETIME, zeroLife]])
     if (resRef.msgType !== MSG_REFRESH_OK) {
       throw new Error(`[${transport}] Refresh(0) deallocation failed: type=0x${resRef.msgType.toString(16)} err=${resRef.errorCode}`)
     }
