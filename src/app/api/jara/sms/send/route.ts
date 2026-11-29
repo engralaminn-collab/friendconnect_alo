@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { getSmsCapability, isValidE164, normalizeSmsProvider, sendSmsViaProvider } from '@/lib/jara-sms'
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
   if (!isValidE164(to)) return errorJson('Valid E.164 recipient phone number required (e.g. +8801712345678)', 400)
   if (!text || text.length > 1600) return errorJson('Message body required (1..1600 chars)', 400)
 
-  const config = await (db as any).jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
+  const config = await typedDb.jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
   if (!config || !config.enabled || !config.outboundEnabled) {
     return errorJson('Outbound SMS is disabled in Jara SMS configuration', 503)
   }
@@ -51,26 +52,26 @@ export async function POST(req: NextRequest) {
     } catch {}
   }
 
-  const contact = await (db as any).jaraSmsContact.findUnique({ where: { phoneNumber: to } }).catch(() => null)
+  const contact = await typedDb.jaraSmsContact.findUnique({ where: { phoneNumber: to } }).catch(() => null)
   if (contact?.consentStatus === 'opted_out') {
     return errorJson('Recipient has opted out of SMS messages', 403)
   }
 
   const oneHourAgo = new Date(Date.now() - 3600_000)
-  const recentCount = await (db as any).jaraSmsMessage.count({
+  const recentCount = await typedDb.jaraSmsMessage.count({
     where: { direction: 'outbound', createdAt: { gte: oneHourAgo } },
   }).catch(() => 0)
   if (recentCount >= (config.rateLimitPerHour || 20)) {
     return errorJson('Hourly SMS rate limit exceeded', 429)
   }
 
-  const ensuredContact = contact || await (db as any).jaraSmsContact.create({
-    data: { phoneNumber: to, consentStatus: 'unknown', metadata: JSON.stringify({ createdBy: me.id }) },
+  const ensuredContact = contact || await typedDb.jaraSmsContact.create({
+    data: { phoneNumber: to, consentStatus: 'unknown', createdBy: me.id },
   }).catch(() => null)
 
   const meta = requestMeta(req)
   if (config.requireHumanApproval && !approveNow) {
-    const queued = await (db as any).jaraSmsMessage.create({
+    const queued = await typedDb.jaraSmsMessage.create({
       data: {
         contactId: ensuredContact?.id || null,
         direction: 'outbound',
@@ -98,7 +99,7 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await sendSmsViaProvider({ provider, from, to, body: text, webhookSecret: config.webhookSecret })
-  const saved = await (db as any).jaraSmsMessage.create({
+  const saved = await typedDb.jaraSmsMessage.create({
     data: {
       contactId: ensuredContact?.id || null,
       direction: 'outbound',
@@ -143,7 +144,7 @@ export async function PATCH(req: NextRequest) {
     return errorJson('id and action (approve|reject) required', 400)
   }
 
-  const existing = await (db as any).jaraSmsMessage.findUnique({ where: { id } }).catch(() => null)
+  const existing = await typedDb.jaraSmsMessage.findUnique({ where: { id } }).catch(() => null)
   if (!existing) return errorJson('SMS message not found', 404)
   if (existing.status !== 'pending_approval') {
     return errorJson(`Message is already ${existing.status}`, 400)
@@ -151,7 +152,7 @@ export async function PATCH(req: NextRequest) {
 
   const meta = requestMeta(req)
   if (action === 'reject') {
-    const updated = await (db as any).jaraSmsMessage.update({
+    const updated = await typedDb.jaraSmsMessage.update({
       where: { id },
       data: { status: 'rejected', approvedBy: me.id, approvedAt: new Date() },
     })
@@ -160,14 +161,14 @@ export async function PATCH(req: NextRequest) {
   }
 
   const contact = existing.toNumber
-    ? await (db as any).jaraSmsContact.findUnique({ where: { phoneNumber: existing.toNumber } }).catch(() => null)
+    ? await typedDb.jaraSmsContact.findUnique({ where: { phoneNumber: existing.toNumber } }).catch(() => null)
     : null
   if (contact?.consentStatus === 'opted_out') {
-    const updated = await (db as any).jaraSmsMessage.update({ where: { id }, data: { status: 'rejected' } })
+    const updated = await typedDb.jaraSmsMessage.update({ where: { id }, data: { status: 'rejected' } })
     return errorJson('Recipient opted out before approval; rejected', 403)
   }
 
-  const config = await (db as any).jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
+  const config = await typedDb.jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
   if (!config || !config.enabled || !config.outboundEnabled) {
     return errorJson('Outbound SMS is currently disabled', 503)
   }
@@ -177,6 +178,9 @@ export async function PATCH(req: NextRequest) {
     return errorJson(`SMS provider not ready (${cap.missingEnv.join(', ')})`, 503)
   }
 
+  if (!existing.toNumber) {
+    return errorJson('Queued SMS has no destination phone number', 400)
+  }
   const from = existing.fromNumber || defaultSenderNumber(provider, config.senderId)
   const result = await sendSmsViaProvider({
     provider,
@@ -185,7 +189,7 @@ export async function PATCH(req: NextRequest) {
     body: existing.body,
     webhookSecret: config.webhookSecret,
   })
-  const updated = await (db as any).jaraSmsMessage.update({
+  const updated = await typedDb.jaraSmsMessage.update({
     where: { id },
     data: {
       status: result.status,

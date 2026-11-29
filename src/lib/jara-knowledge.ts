@@ -125,8 +125,8 @@ export async function searchApprovedKnowledge(query: string, limit = 3): Promise
 
   let rows: any[] = []
   try {
-    const { db } = await import('@/lib/db')
-    rows = await (db as any).jaraKnowledgeSource.findMany({
+    const { typedDb } = await import('@/lib/db-typed')
+    rows = await typedDb.jaraKnowledgeSource.findMany({
       where: { status: 'approved', isApproved: true },
       orderBy: { updatedAt: 'desc' },
       take: 50,

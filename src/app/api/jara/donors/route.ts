@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { rateLimit } from '@/lib/cache'
@@ -9,7 +10,7 @@ export async function GET(req: NextRequest) {
   const status = req.nextUrl.searchParams.get('status')
   const where: any = {}
   if (status) where.status = status
-  const donors = await (db as any).jaraDonorContribution.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100 }).catch(() => [])
+  const donors = await typedDb.jaraDonorContribution.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100 }).catch(() => [])
   return json({ donors })
 }
 
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
   const allowedTypes = ['monetary', 'non_monetary', 'volunteer', 'other', 'support']
   const safeType = allowedTypes.includes(contributionType) ? contributionType : 'support'
 
-  const record = await (db as any).jaraDonorContribution.create({
+  const record = await typedDb.jaraDonorContribution.create({
     data: {
       fullName, email, country, contributionType: safeType, amount, currency, message,
       consentToContact, privacyAccepted, status: 'pending_review', isPublic: false,
@@ -55,7 +56,7 @@ export async function PATCH(req: NextRequest) {
   try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }
   const id = String(body.id || '')
   if (!id) return errorJson('id required', 400)
-  const existing = await (db as any).jaraDonorContribution.findUnique({ where: { id } }).catch(() => null)
+  const existing = await typedDb.jaraDonorContribution.findUnique({ where: { id } }).catch(() => null)
   if (!existing) return errorJson('Not found', 404)
 
   const data: any = {}
@@ -64,7 +65,7 @@ export async function PATCH(req: NextRequest) {
   if (data.status === 'verified') { data.verifiedBy = me.id; data.verifiedAt = new Date() }
   if (data.status === 'acknowledged') { data.acknowledgementSentAt = new Date() }
 
-  const updated = await (db as any).jaraDonorContribution.update({ where: { id }, data })
+  const updated = await typedDb.jaraDonorContribution.update({ where: { id }, data })
   const meta = requestMeta(req)
   await writeJaraAudit({ action: 'config_change', actorId: me.id, actorRole: me.role, detail: `Updated donor contribution ${id} status=${updated.status}`, previousValue: { status: existing.status }, newValue: { status: updated.status }, authorizationResult: 'allowed', ...meta })
   return json({ donor: updated })

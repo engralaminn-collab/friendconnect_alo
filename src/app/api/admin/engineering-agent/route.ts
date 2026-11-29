@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { json, errorJson } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
 import {
@@ -18,7 +18,7 @@ export async function GET() {
     if (!me) return errorJson('Unauthorized', 401)
     if (!isStrictSuperAdmin(me)) return errorJson('Forbidden: Super Admin role required', 403)
 
-    const recentAudit = await (db as any).auditLog
+    const recentAudit = await typedDb.auditLog
       .findMany({
         where: { action: { startsWith: 'eng_agent.' } },
         orderBy: { createdAt: 'desc' },
@@ -58,8 +58,8 @@ export async function POST(req: NextRequest) {
 
     if (body.action === 'kill_switch') {
       engageEmergencyKillSwitch(body.reason || `Triggered by ${me.id}`)
-      await (db as any).auditLog
-        ?.create({
+      await typedDb.auditLog
+        .create({
           data: {
             userId: me.id,
             action: 'eng_agent.kill_switch.engaged',

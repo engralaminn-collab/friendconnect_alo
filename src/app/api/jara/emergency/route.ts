@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta, getLiveJaraConfig } from '@/lib/jara-admin'
 
@@ -16,11 +17,11 @@ export async function POST(req: NextRequest) {
   const enabled = Boolean(body.enabled)
   const reason = String(body.reason || '').slice(0, 500)
 
-  const live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
+  const live = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
   if (!live) return errorJson('No live Jara config found', 404)
 
   const prev = live.isEnabled !== false
-  const updated = await (db as any).jaraConfig.update({ where: { id: live.id }, data: { isEnabled: enabled } })
+  const updated = await typedDb.jaraConfig.update({ where: { id: live.id }, data: { isEnabled: enabled } })
   const meta = requestMeta(req)
   await writeJaraAudit({
     action: enabled ? 'emergency_enable' : 'emergency_disable',

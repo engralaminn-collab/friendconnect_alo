@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { validationFailure } from '@/lib/jara-route-guards'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
@@ -35,7 +36,7 @@ function cleanProfileInput(body: any) {
 
 export async function GET() {
   try { await requireSuperAdmin() } catch (e: any) { return errorJson(e.message === 'UNAUTHORIZED' ? 'Unauthorized' : 'Forbidden — Super Admin only', e.status || 403) }
-  const profiles = await (db as any).jaraAppearanceProfile.findMany({ orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }] }).catch(() => [])
+  const profiles = await typedDb.jaraAppearanceProfile.findMany({ orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }] }).catch(() => [])
   return json({ profiles })
 }
 
@@ -50,8 +51,8 @@ export async function POST(req: NextRequest) {
     return errorJson(failure.message, failure.status)
   }
 
-  if (data.isDefault) await (db as any).jaraAppearanceProfile.updateMany({ where: { isDefault: true }, data: { isDefault: false } }).catch(() => {})
-  const profile = await (db as any).jaraAppearanceProfile.create({ data: { ...data, createdBy: me.id, updatedBy: me.id } })
+  if (data.isDefault) await typedDb.jaraAppearanceProfile.updateMany({ where: { isDefault: true }, data: { isDefault: false } }).catch(() => {})
+  const profile = await typedDb.jaraAppearanceProfile.create({ data: { ...data, createdBy: me.id, updatedBy: me.id } })
   const meta = requestMeta(req)
   await writeJaraAudit({ action: 'config_change', actorId: me.id, actorRole: me.role, detail: `Created appearance profile ${profile.name}`, newValue: profile, authorizationResult: 'allowed', changeReason: body.reason || null, ...meta })
   return json({ profile }, 201)

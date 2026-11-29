@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { getAvatarRenderJobStatus, getRendererCapability, submitAvatarRenderJob } from '@/lib/jara-renderer'
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
 
   let meeting: any = null
   if (typeof body.meetingProfileId === 'string' && body.meetingProfileId.trim()) {
-    meeting = await (db as any).jaraMeetingProfile.findUnique({ where: { id: body.meetingProfileId.trim() } }).catch(() => null)
+    meeting = await typedDb.jaraMeetingProfile.findUnique({ where: { id: body.meetingProfileId.trim() } }).catch(() => null)
     if (!meeting) return errorJson('Meeting profile not found', 404)
   }
 
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (meeting?.id) {
-    await (db as any).jaraMeetingProfile.update({
+    await typedDb.jaraMeetingProfile.update({
       where: { id: meeting.id },
       data: { rendererStatus: res.ok ? `${res.backend}:${res.status || 'queued'}` : `${res.backend}:failed` },
     }).catch(() => {})

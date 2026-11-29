@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
@@ -9,8 +10,8 @@ export async function GET(req: NextRequest) {
   try {
     const me = await getSessionUser().catch(() => null)
     // Try live config, fallback to any latest
-    let live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
-    if (!live) live = await (db as any).jaraConfig.findFirst({ orderBy: { version: 'desc' } }).catch(() => null)
+    let live = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
+    if (!live) live = await typedDb.jaraConfig.findFirst({ orderBy: { version: 'desc' } }).catch(() => null)
     if (!live) {
       // Fallback default without DB
       return json({
@@ -72,14 +73,14 @@ export async function PUT(req: NextRequest) {
     const targetVersion = Number(body.targetVersion)
     if (!targetVersion) return errorJson('targetVersion required', 400)
 
-    const target = await (db as any).jaraConfig.findUnique({ where: { version: targetVersion } })
+    const target = await typedDb.jaraConfig.findUnique({ where: { version: targetVersion } })
     if (!target) return errorJson('Version not found', 404)
 
     // Deactivate current live
-    await (db as any).jaraConfig.updateMany({ where: { isLive: true }, data: { isLive: false } })
-    await (db as any).jaraConfig.update({ where: { id: target.id }, data: { isLive: true } })
+    await typedDb.jaraConfig.updateMany({ where: { isLive: true }, data: { isLive: false } })
+    await typedDb.jaraConfig.update({ where: { id: target.id }, data: { isLive: true } })
 
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: {
         action: 'rollback',
         actorId: me.id,

@@ -1,4 +1,4 @@
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { JARA_DEFAULT_CONFIG } from '@/lib/jara'
 
 export type PresentationScope = 'default' | 'profile' | 'temporary_next_call' | 'temporary_session'
@@ -35,7 +35,7 @@ function safeJsonParse<T>(v: any, fallback: T): T {
 }
 
 async function getLiveConfig() {
-  const live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
+  const live = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
   return live || { ...JARA_DEFAULT_CONFIG, isDefault: true }
 }
 
@@ -94,7 +94,7 @@ function applyProfile(base: ResolvedPresentation, profile: any, callPresentation
 
 async function expireIfNeeded(row: any) {
   if (row?.expiresAt && new Date(row.expiresAt).getTime() < Date.now() && ['active','reserved','applied'].includes(row.status)) {
-    await (db as any).jaraCallPresentation.update({ where: { id: row.id }, data: { status: 'expired' } }).catch(() => {})
+    await typedDb.jaraCallPresentation.update({ where: { id: row.id }, data: { status: 'expired' } }).catch(() => {})
     return true
   }
   return false
@@ -105,7 +105,7 @@ export async function resolvePresentationForSession(args: { sessionId: string; s
   const base = fromConfig(cfg, args.sessionId, args.sessionType)
 
   // 1) Existing assignment for this exact session (session isolation)
-  const existing = await (db as any).jaraCallPresentation.findFirst({
+  const existing = await typedDb.jaraCallPresentation.findFirst({
     where: { sessionId: args.sessionId, status: { in: ['active', 'reserved', 'applied'] } },
     orderBy: { createdAt: 'desc' },
     include: { profile: true },
@@ -116,7 +116,7 @@ export async function resolvePresentationForSession(args: { sessionId: string; s
     } else {
       const resolved = applyProfile(base, existing.profile, existing)
       if (existing.status === 'active' || existing.status === 'reserved') {
-        await (db as any).jaraCallPresentation.update({ where: { id: existing.id }, data: { status: 'applied' } }).catch(() => {})
+        await typedDb.jaraCallPresentation.update({ where: { id: existing.id }, data: { status: 'applied' } }).catch(() => {})
       }
       return resolved
     }
@@ -124,7 +124,7 @@ export async function resolvePresentationForSession(args: { sessionId: string; s
 
   // 2) Reserve next temporary next-call profile (sessionId null) for eligible session type
   if (args.reserveNextCall !== false) {
-    const candidates = await (db as any).jaraCallPresentation.findMany({
+    const candidates = await typedDb.jaraCallPresentation.findMany({
       where: {
         sessionId: null,
         status: 'active',
@@ -139,12 +139,12 @@ export async function resolvePresentationForSession(args: { sessionId: string; s
     for (const candidate of candidates) {
       if (await expireIfNeeded(candidate)) continue
       // Best-effort atomic claim: only claim if still unassigned/active
-      const claimed = await (db as any).jaraCallPresentation.updateMany({
+      const claimed = await typedDb.jaraCallPresentation.updateMany({
         where: { id: candidate.id, sessionId: null, status: 'active' },
         data: { sessionId: args.sessionId, status: 'applied', sessionType: args.sessionType },
       }).catch(() => null)
       if (claimed && Number(claimed.count || 0) > 0) {
-        const fresh = await (db as any).jaraCallPresentation.findUnique({ where: { id: candidate.id }, include: { profile: true } }).catch(() => null)
+        const fresh = await typedDb.jaraCallPresentation.findUnique({ where: { id: candidate.id }, include: { profile: true } }).catch(() => null)
         if (fresh) return applyProfile(base, fresh.profile, fresh)
       }
     }
@@ -152,7 +152,7 @@ export async function resolvePresentationForSession(args: { sessionId: string; s
 
   // 3) Default appearance profile
   if (cfg?.defaultAppearanceProfileId) {
-    const profile = await (db as any).jaraAppearanceProfile.findUnique({ where: { id: cfg.defaultAppearanceProfileId } }).catch(() => null)
+    const profile = await typedDb.jaraAppearanceProfile.findUnique({ where: { id: cfg.defaultAppearanceProfileId } }).catch(() => null)
     if (profile && profile.isActive !== false) {
       return applyProfile(base, profile, { isTemporary: false, profileId: profile.id, id: null, expiresAt: null })
     }
@@ -161,13 +161,13 @@ export async function resolvePresentationForSession(args: { sessionId: string; s
 }
 
 export async function releasePresentationForSession(args: { sessionId: string; outcome: 'completed' | 'cancelled' | 'failed' | 'expired' }) {
-  const rows = await (db as any).jaraCallPresentation.findMany({ where: { sessionId: args.sessionId, status: { in: ['active', 'reserved', 'applied'] } } }).catch(() => [])
+  const rows = await typedDb.jaraCallPresentation.findMany({ where: { sessionId: args.sessionId, status: { in: ['active', 'reserved', 'applied'] } } }).catch(() => [])
   let count = 0
   for (const row of rows) {
     const status = row.isTemporary
       ? (args.outcome === 'completed' ? 'consumed' : args.outcome === 'cancelled' ? 'cancelled' : args.outcome === 'failed' ? 'failed' : 'expired')
       : (args.outcome === 'completed' ? 'completed' : args.outcome)
-    const updated = await (db as any).jaraCallPresentation.updateMany({ where: { id: row.id, status: { in: ['active','reserved','applied'] } }, data: { status } }).catch(() => null)
+    const updated = await typedDb.jaraCallPresentation.updateMany({ where: { id: row.id, status: { in: ['active','reserved','applied'] } }, data: { status } }).catch(() => null)
     count += Number(updated?.count || 0)
   }
   return { ok: true, count }

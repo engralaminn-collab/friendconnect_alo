@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import {
   verifyHttpSmsWebhookAuth,
@@ -20,7 +21,7 @@ async function recordInboundSms(config: any, payload: {
   })()
   const isOptOut = optOutKeywords.map((k: string) => String(k).toUpperCase()).includes(normalized)
 
-  const contact = await (db as any).jaraSmsContact.upsert({
+  const contact = await typedDb.jaraSmsContact.upsert({
     where: { phoneNumber: payload.from },
     update: isOptOut ? { consentStatus: 'opted_out', optedOutAt: new Date() } : {},
     create: {
@@ -30,7 +31,7 @@ async function recordInboundSms(config: any, payload: {
     },
   }).catch(() => null)
 
-  await (db as any).jaraSmsMessage.create({
+  await typedDb.jaraSmsMessage.create({
     data: {
       contactId: contact?.id || null,
       direction: 'inbound',
@@ -50,7 +51,7 @@ async function recordInboundSms(config: any, payload: {
 }
 
 export async function POST(req: NextRequest) {
-  const config = await (db as any).jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
+  const config = await typedDb.jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
   if (!config || !config.enabled || !config.inboundEnabled) {
     return errorJson('Inbound SMS is not enabled.', 503)
   }

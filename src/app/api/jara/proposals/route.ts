@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 
 // GET /api/jara/proposals — list proposals (admin sees all, user sees only own pending + applied)
 export async function GET(req: NextRequest) {
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   if (status) where.status = status
   // Non-admin can only see proposals they created? Actually let them see pending for transparency, but filter sensitive
   // For now allow all authenticated to see proposals metadata (not config secrets)
-  const proposals = await (db as any).jaraProposal.findMany({
+  const proposals = await typedDb.jaraProposal.findMany({
     where,
     orderBy: { createdAt: 'desc' },
     take: limit,
@@ -62,14 +63,14 @@ export async function POST(req: NextRequest) {
     return errorJson(`Hash mismatch: expected ${computed.slice(0, 12)}…`, 400)
   }
 
-  let live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
-  if (!live) live = { version: 0 }
+  const liveRow = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
+  const liveVersion = liveRow?.version ?? 0
 
-  const version = Number(body.version) || live.version + 1
-  const previousVersion = live.version || null
+  const version = Number(body.version) || liveVersion + 1
+  const previousVersion = liveVersion || null
   const expiresAt = body.expiresAt ? new Date(body.expiresAt) : new Date(Date.now() + 24 * 60 * 60 * 1000)
 
-  const proposal = await (db as any).jaraProposal.create({
+  const proposal = await typedDb.jaraProposal.create({
     data: {
       version,
       previousVersion,
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
     },
   })
 
-  await (db as any).jaraAuditLog.create({
+  await typedDb.jaraAuditLog.create({
     data: {
       proposalId: proposal.id,
       version,

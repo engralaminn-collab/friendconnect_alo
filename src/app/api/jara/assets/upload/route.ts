@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { uploadDir } from '@/lib/paths'
@@ -94,7 +95,7 @@ export async function POST(req: NextRequest) {
     await grantFileAccess(fileRow.url, me.id, 'owner')
     await db.user.update({ where: { id: me.id }, data: { fileUsedBytes: { increment: finalBuf.length } } })
 
-    const asset = await (db as any).jaraAsset.create({
+    const asset = await typedDb.jaraAsset.create({
       data: {
         kind, name, description: String(form.get('description') || '').slice(0, 500) || null,
         fileUrl: `/api/files/${id}`, storageKey: storedName, mimeType: declaredMime, fileSize: finalBuf.length,

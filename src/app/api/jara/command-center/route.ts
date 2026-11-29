@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, getLiveJaraConfig } from '@/lib/jara-admin'
 import { listTools } from '@/lib/jara-tools'
@@ -12,14 +13,14 @@ export async function GET(_req: NextRequest) {
   const jobCounts = await jobStats().catch(() => ({ pending: 0, running: 0, completed: 0, failed: 0, cancelled: 0 }))
   const tools = listTools()
   const [profiles, donors, smsMessages, consents, meetings, knowledge, proposals, audits] = await Promise.all([
-    (db as any).jaraAppearanceProfile.count().catch(() => 0),
-    (db as any).jaraDonorContribution.count().catch(() => 0),
-    (db as any).jaraSmsMessage.count().catch(() => 0),
-    (db as any).jaraConsentRecord.count().catch(() => 0),
-    (db as any).jaraMeetingIntegration.count().catch(() => 0),
-    (db as any).jaraKnowledgeSource.count().catch(() => 0),
-    (db as any).jaraProposal.count({ where: { status: 'pending' } }).catch(() => 0),
-    (db as any).jaraAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 20 }).catch(() => []),
+    typedDb.jaraAppearanceProfile.count().catch(() => 0),
+    typedDb.jaraDonorContribution.count().catch(() => 0),
+    typedDb.jaraSmsMessage.count().catch(() => 0),
+    typedDb.jaraConsentRecord.count().catch(() => 0),
+    typedDb.jaraMeetingIntegration.count().catch(() => 0),
+    typedDb.jaraKnowledgeSource.count().catch(() => 0),
+    typedDb.jaraProposal.count({ where: { status: 'pending' } }).catch(() => 0),
+    typedDb.jaraAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 20 }).catch(() => []),
   ])
 
   return json({

@@ -83,10 +83,10 @@ export interface JobRecord {
   updatedAt: Date
 }
 
-async function store(): Promise<any> {
+async function store() {
   try {
-    const { db } = await import('@/lib/db')
-    return (db as any).jaraJob
+    const { typedDb } = await import('@/lib/db-typed')
+    return typedDb.jaraJob
   } catch (e: any) {
     throw new JaraJobStoreError(`Jara job store unavailable: ${e?.message || e}`)
   }

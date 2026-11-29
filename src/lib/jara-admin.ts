@@ -1,4 +1,4 @@
-import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { getSessionUser, type CurrentUser } from '@/lib/session'
 import { JARA_DEFAULT_CONFIG } from '@/lib/jara'
 
@@ -86,7 +86,7 @@ export async function applyJaraConfigPatch(args: {
   const hashable: any = { ...proposed }
   delete hashable.id; delete hashable.createdAt; delete hashable.updatedAt; delete hashable.createdBy; delete hashable.isLive
 
-  const { saved, nextVersion, configHash } = await (db as any).$transaction(async (tx: any) => {
+  const { saved, nextVersion, configHash } = await typedDb.$transaction(async (tx) => {
     const latest = await tx.jaraConfig.findFirst({ orderBy: { version: 'desc' } })
     const ver = Number(latest?.version ?? current.version ?? 0) + 1
     hashable.version = ver
@@ -168,8 +168,8 @@ export async function requireSuperAdmin(): Promise<JaraActor> {
 
 export async function getLiveJaraConfig() {
   try {
-    let live = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
-    if (!live) live = await (db as any).jaraConfig.findFirst({ orderBy: { version: 'desc' } })
+    let live = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
+    if (!live) live = await typedDb.jaraConfig.findFirst({ orderBy: { version: 'desc' } })
     return live || { ...JARA_DEFAULT_CONFIG, isDefault: true }
   } catch {
     return { ...JARA_DEFAULT_CONFIG, isDefault: true }
@@ -204,7 +204,7 @@ export async function writeJaraAudit(entry: {
   userAgent?: string | null
 }) {
   try {
-    await (db as any).jaraAuditLog.create({
+    await typedDb.jaraAuditLog.create({
       data: {
         action: entry.action,
         actorId: entry.actorId ?? null,

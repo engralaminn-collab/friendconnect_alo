@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { getRendererCapability } from '@/lib/jara-renderer'
@@ -9,7 +10,7 @@ function asString(v: any, max = 500) { return v == null ? null : String(v).slice
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try { await requireSuperAdmin() } catch (e: any) { return errorJson(e.message === 'UNAUTHORIZED' ? 'Unauthorized' : 'Forbidden — Super Admin only', e.status || 403) }
   const { id } = await params
-  const meeting = await (db as any).jaraMeetingProfile.findUnique({ where: { id } }).catch(() => null)
+  const meeting = await typedDb.jaraMeetingProfile.findUnique({ where: { id } }).catch(() => null)
   if (!meeting) return errorJson('Meeting not found', 404)
   return json({ meeting, renderer: getRendererCapability() })
 }
@@ -20,7 +21,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { id } = await params
   let body: any
   try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }
-  const existing = await (db as any).jaraMeetingProfile.findUnique({ where: { id } }).catch(() => null)
+  const existing = await typedDb.jaraMeetingProfile.findUnique({ where: { id } }).catch(() => null)
   if (!existing) return errorJson('Meeting not found', 404)
 
   const action = String(body.action || 'update')
@@ -43,7 +44,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     data.startedAt = new Date()
     data.configSnapshot = existing.configSnapshot || JSON.stringify({ ...existing, ...body })
     // Create a meeting-specific presentation reservation (fallback unless real renderer configured)
-    await (db as any).jaraCallPresentation.create({ data: {
+    await typedDb.jaraCallPresentation.create({ data: {
       sessionType: 'meeting', sessionId: `meeting:${id}`, roomId: null, profileId: existing.appearanceProfileId || null,
       profileSnapshot: JSON.stringify({ ...existing, ...body, background: body.background ?? existing.background, clothing: body.clothing ?? existing.clothing, voiceLanguage: body.voiceLanguage ?? existing.voiceLanguage }),
       isTemporary: true, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null, status: 'applied', createdBy: me.id,
@@ -64,7 +65,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (body.appearanceProfileId !== undefined) data.appearanceProfileId = asString(body.appearanceProfileId, 120)
   }
 
-  const meeting = await (db as any).jaraMeetingProfile.update({ where: { id }, data })
+  const meeting = await typedDb.jaraMeetingProfile.update({ where: { id }, data })
   const meta = requestMeta(req)
   await writeJaraAudit({ action: 'config_change', actorId: me.id, actorRole: me.role, detail: `Meeting profile ${action}: ${meeting.title} (${meeting.status})`, previousValue: { status: existing.status }, newValue: { status: meeting.status, action }, authorizationResult: 'allowed', ...meta })
   return json({ meeting, renderer: getRendererCapability() })

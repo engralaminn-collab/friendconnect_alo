@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { featureGateFailure } from '@/lib/jara-route-guards'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { aiChat, isAIConfigured } from '@/lib/ai'
 import { buildJaraConversationContext } from '@/lib/ai-input'
 import { assertJaraEnabled } from '@/lib/jara-admin'
@@ -57,7 +58,7 @@ export async function POST(req: NextRequest) {
 
   const transcriptText = transcript.trim()
   try {
-    await (db as any).message.create({
+    await typedDb.message.create({
       data: {
         senderId: me.id,
         receiverId: JARA_ID,
@@ -87,7 +88,7 @@ export async function POST(req: NextRequest) {
 
   let jaraConfig: any = null
   try {
-    jaraConfig = await (db as any).jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
+    jaraConfig = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } })
   } catch {}
   if (!jaraConfig) jaraConfig = { ...JARA_DEFAULT_CONFIG, version: 1 }
 
@@ -96,7 +97,7 @@ export async function POST(req: NextRequest) {
   try {
     const reply = await aiChat(context, systemPrompt)
     try {
-      await (db as any).message.create({
+      await typedDb.message.create({
         data: {
           senderId: JARA_ID,
           receiverId: me.id,

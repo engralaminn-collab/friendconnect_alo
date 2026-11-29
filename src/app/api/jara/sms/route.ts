@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { getSmsCapability, normalizeSmsProvider } from '@/lib/jara-sms'
@@ -7,8 +8,8 @@ import { getSmsCapability, normalizeSmsProvider } from '@/lib/jara-sms'
 export async function GET() {
   try { await requireSuperAdmin() } catch (e: any) { return errorJson(e.message === 'UNAUTHORIZED' ? 'Unauthorized' : 'Forbidden — Super Admin only', e.status || 403) }
   const [config, messages] = await Promise.all([
-    (db as any).jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null),
-    (db as any).jaraSmsMessage.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }).catch(() => []),
+    typedDb.jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null),
+    typedDb.jaraSmsMessage.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }).catch(() => []),
   ])
   return json({
     config: config ? { ...config, webhookSecret: config.webhookSecret ? '[redacted]' : null } : null,
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
   let body: any
   try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }
 
-  const existing = await (db as any).jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
+  const existing = await typedDb.jaraSmsConfig.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null)
   const provider = normalizeSmsProvider(body.provider || existing?.provider || 'none')
   const data: any = {
     enabled: Boolean(body.enabled),
@@ -41,8 +42,8 @@ export async function POST(req: NextRequest) {
     updatedBy: me.id,
   }
   const config = existing
-    ? await (db as any).jaraSmsConfig.update({ where: { id: existing.id }, data })
-    : await (db as any).jaraSmsConfig.create({ data: { ...data, createdBy: me.id } })
+    ? await typedDb.jaraSmsConfig.update({ where: { id: existing.id }, data })
+    : await typedDb.jaraSmsConfig.create({ data: { ...data, createdBy: me.id } })
 
   const meta = requestMeta(req)
   await writeJaraAudit({

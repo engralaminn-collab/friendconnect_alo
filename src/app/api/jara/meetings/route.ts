@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { getRendererCapability } from '@/lib/jara-renderer'
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest) {
   const status = req.nextUrl.searchParams.get('status')
   const where: any = {}
   if (status) where.status = status
-  const meetings = await (db as any).jaraMeetingProfile.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100 }).catch(() => [])
+  const meetings = await typedDb.jaraMeetingProfile.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100 }).catch(() => [])
   return json({ meetings, renderer: getRendererCapability() })
 }
 
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
   const title = String(body.title || '').trim().slice(0, 200)
   if (!title) return errorJson('title required', 400)
 
-  const meeting = await (db as any).jaraMeetingProfile.create({ data: {
+  const meeting = await typedDb.jaraMeetingProfile.create({ data: {
     title,
     purpose: asString(body.purpose, 1000),
     meetingType: asString(body.meetingType, 60) || 'custom_video_call',

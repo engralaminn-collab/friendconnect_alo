@@ -336,8 +336,8 @@ async function toolRemember(args: Record<string, unknown>, ctx: ToolContext): Pr
   if (!note) return { ok: false, tool: 'remember', error: 'note is required', httpStatus: 400 }
   const key = typeof args.key === 'string' && args.key.trim() ? `tool:${args.key.trim().slice(0, 48)}` : memoryKeyFor(note)
   try {
-    const { db } = await import('@/lib/db')
-    const row = await (db as any).jaraMemory.upsert({
+    const { typedDb } = await import('@/lib/db-typed')
+    const row = await typedDb.jaraMemory.upsert({
       where: { userId_key: { userId: ctx.userId, key } },
       create: { userId: ctx.userId, key, value: note },
       update: { value: note },
@@ -352,8 +352,8 @@ async function toolRemember(args: Record<string, unknown>, ctx: ToolContext): Pr
 async function toolRecall(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
   try {
-    const { db } = await import('@/lib/db')
-    const rows = await (db as any).jaraMemory.findMany({
+    const { typedDb } = await import('@/lib/db-typed')
+    const rows = await typedDb.jaraMemory.findMany({
       where: { userId: ctx.userId, key: { startsWith: 'tool:' } },
       orderBy: { updatedAt: 'desc' },
       take: 25,

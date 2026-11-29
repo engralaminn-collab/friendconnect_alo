@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
+import { typedDb } from '@/lib/db-typed'
 import { errorJson, json } from '@/lib/serialize'
 import { validationFailure } from '@/lib/jara-route-guards'
 import { requireSuperAdmin, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
   const kind = req.nextUrl.searchParams.get('kind')
   const where: any = {}
   if (kind) where.kind = kind
-  const assets = await (db as any).jaraAsset.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 }).catch(() => [])
+  const assets = await typedDb.jaraAsset.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 }).catch(() => [])
   return json({ assets })
 }
 
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
     const failure = validationFailure(e, 'Invalid asset URL')
     return errorJson(failure.message, failure.status)
   }
-  const asset = await (db as any).jaraAsset.create({ data: {
+  const asset = await typedDb.jaraAsset.create({ data: {
     kind, name, description: body.description ? String(body.description).slice(0, 500) : null,
     fileUrl, storageKey: body.storageKey ? String(body.storageKey).slice(0, 300) : null,
     mimeType, fileSize, width: body.width ? Number(body.width) : null, height: body.height ? Number(body.height) : null,
