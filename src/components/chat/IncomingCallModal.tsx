@@ -45,6 +45,7 @@ export function IncomingCallModal({
           </div>
           <div className="flex gap-4">
             <Button
+              data-testid="incoming-call-reject"
               variant="destructive"
               size="lg"
               className="rounded-full w-16 h-16 p-0"
@@ -54,6 +55,7 @@ export function IncomingCallModal({
               <PhoneOff className="w-6 h-6" />
             </Button>
             <Button
+              data-testid="incoming-call-accept"
               variant="default"
               size="lg"
               className="rounded-full w-16 h-16 p-0 bg-emerald-500 hover:bg-emerald-600"

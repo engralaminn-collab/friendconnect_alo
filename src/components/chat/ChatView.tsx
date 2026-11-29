@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react"
 import { Avatar } from "./Avatar"
 import { MessageItem, type MessageData } from "./MessageItem"
 import { Composer } from "./Composer"
+import { GroupCallView } from "./GroupCallView"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -77,6 +78,7 @@ export function ChatView({
   const [searchResults, setSearchResults] = useState<MessageData[]>([])
   const [starredOpen, setStarredOpen] = useState(false)
   const [starredItems, setStarredItems] = useState<any[]>([])
+  const [groupCallType, setGroupCallType] = useState<"audio" | "video" | null>(null)
   const [presence, setPresence] = useState<{ online: boolean; lastSeenAt?: string }>({ online: false })
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -473,10 +475,20 @@ export function ChatView({
         </Button>
         {otherUser && (
           <>
-            <Button variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "audio")} title="Voice call">
+            <Button data-testid="chat-audio-call" variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "audio")} title="Voice call">
               <Phone className="w-5 h-5" />
             </Button>
-            <Button variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "video")} title="Video call">
+            <Button data-testid="chat-video-call" variant="ghost" size="icon" className="rounded-full" onClick={() => onStartCall(otherUser.id, otherUser.name, otherUser.avatarUrl, "video")} title="Video call">
+              <Video className="w-5 h-5" />
+            </Button>
+          </>
+        )}
+        {isGroup && (
+          <>
+            <Button data-testid="chat-group-audio-call" variant="ghost" size="icon" className="rounded-full" onClick={() => setGroupCallType("audio")} title="Group voice call">
+              <Phone className="w-5 h-5" />
+            </Button>
+            <Button data-testid="chat-group-video-call" variant="ghost" size="icon" className="rounded-full" onClick={() => setGroupCallType("video")} title="Group video call">
               <Video className="w-5 h-5" />
             </Button>
           </>
@@ -645,6 +657,15 @@ export function ChatView({
           </div>
         </DialogContent>
       </Dialog>
+
+      {isGroup && groupCallType && (
+        <GroupCallView
+          conversationId={conversation.id}
+          conversationTitle={title}
+          callType={groupCallType}
+          onClose={() => setGroupCallType(null)}
+        />
+      )}
     </div>
   )
 }

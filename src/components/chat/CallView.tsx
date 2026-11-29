@@ -226,7 +226,7 @@ export function CallView({
   const isVideo = call.callType === "video" && videoOn
 
   return (
-    <div className="fixed inset-0 z-50 bg-zinc-950 text-white flex flex-col">
+    <div data-testid="call-view" data-call-status={status} className="fixed inset-0 z-50 bg-zinc-950 text-white flex flex-col">
       {/* Remote video (full-screen) */}
       {isVideo && !isJaraPeer && (
         <video
@@ -289,7 +289,7 @@ export function CallView({
             <Avatar name={call.peer.name} src={call.peer.avatarUrl} size={160} />
           )}
           <div className="text-2xl font-semibold relative">{call.peer.name}</div>
-          <div className="text-emerald-400 relative">{status}</div>
+          <div data-testid="call-status" className="text-emerald-400 relative">{status}</div>
           {presentation && (
             <div className="text-xs text-zinc-300/90 relative px-3 py-1 rounded-full bg-black/30">
               {presentation.temporary ? 'Temporary' : 'Default'} profile • {presentation.appearance?.background} • {clothingLabel(presentation.appearance?.clothing)}
@@ -311,8 +311,8 @@ export function CallView({
         <div className="absolute top-6 left-1/2 -translate-x-1/2 bg-black/40 backdrop-blur px-4 py-2 rounded-full text-sm flex items-center gap-2">
           <span className="font-medium">{call.peer.name}</span>
           <span className="text-zinc-300">·</span>
-          <span className={status === "Connected" ? "text-emerald-400" : "text-zinc-300"}>
-            {status === "Connected" ? `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, "0")}` : status}
+          <span data-testid="call-status" className={status === "Connected" ? "text-emerald-400" : "text-zinc-300"}>
+            {status === "Connected" ? `Connected · ${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, "0")}` : status}
           </span>
         </div>
       )}
@@ -347,6 +347,7 @@ export function CallView({
           </Button>
         )}
         <Button
+          data-testid="call-end"
           variant="destructive"
           size="icon"
           className="rounded-full w-12 h-12 p-0"
