@@ -4,6 +4,8 @@
 **Branch context:** `arena/ab5255d9-friendconnect-alo` @ `9769257` (and descendants).
 **Verdict:** *not fixable in the 6.x line* — a planned Prisma 7 migration is the real fix; a blind major bump was **not** performed.
 
+**Owner decision (2026-12-01): Option B — stay on the Prisma 6.19.3 toolchain for now.** The four advisories are documented in §1–§2 with exploitability and exposure analysis; the Prisma 7.10.1 migration is specified in `docs/audit/PRISMA_7_MIGRATION_PLAN.md` (compatibility, rollback, and CI gates) but is **not executed**. Revisit when the migration branch is cut.
+
 ## 1. Exact findings (npm audit --omit=dev, 2026-12-01)
 
 | Advisory | Package | Installed | Severity | Path |
@@ -17,7 +19,7 @@
 
 ## 2. Why the findings arrive in the production *dependency* tree (not only dev)
 
-- `@prisma/client@6.19.3` declares `peerDependencies: { "prisma": "*", "typescript": ">=5.1.0" }`. npm ≥7 auto-installs peers, so the CLI is present in `dependencies`-shaped installs including `npm ci --omit=dev` (used by both Dockerfiles' `prod-deps` stage).
+- `prisma@^6.11.1` (resolved 6.19.3) is a **direct production `dependency`** in `package.json` — not merely an auto-installed peer — because `deploy/Dockerfile.app` ships the CLI so the container can run `npx prisma migrate deploy` at deploy time. It is therefore present in `dependencies`-shaped installs including `npm ci --omit=dev` (used by both Dockerfiles' `prod-deps` stage and the deploy image). (`@prisma/client` additionally declares a `peerDependencies: { "prisma": "*" }` that would pull it in regardless.)
 - **Attempted remediation (reverted):** moving `prisma` to `devDependencies`. Result: audit output unchanged — npm keeps the peer in the production tree, and the production image-size/audit gain is zero. The change was reverted to keep a single, honest dependency story rather than a cosmetic one.
 - The `prisma` package is **never required by any runtime code path** (`grep` for `require('prisma')` outside of CLI/scripts returns nothing); the production server faults only through `@prisma/client` (MySQL path) or the hand-rolled `better-sqlite3` runtime (SQLite path).
 - **Exploitability of the two advisories is CLI-time, not request-time.** `deepmerge-ts` is used by `@prisma/config` when loading `prisma.config.*`/schema-adjacent config; `effect`'s `Schema.TemplateLiteral` regex is used in the same config/schema validation layer. Triggering either requires feeding the *build/deploy-time* toolchain a malicious config/schema object — not HTTP requests against the app. The runtime binary, the DB layer, and the app routes never evaluate it.
