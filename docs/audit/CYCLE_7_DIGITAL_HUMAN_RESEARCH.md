@@ -139,7 +139,7 @@
 | `HumanAIGC/lite-avatar` | MIT | 495 | OpenAvatarChat's default LiteAvatar (fast, but face quality below LAM/FlashHead) |
 | `aigc3d/LAM_WebRender` | MIT | 65 | WebGL splat renderer + NPM package `gaussian-splat-renderer-for-lam` |
 | `antgroup/ditto-talkinghead` | Apache-2.0 | 942 | HuBERT motion-space streaming; promising, pre-1.0, PyTorch weight via HF |
-| `antgroup/echomimic_v2` | Apache-2.0 (code) | 4,734 | CVPR 2025 semi-body; diffusion — high quality, multi-GPU-ish |
+| `antgroup/echomimic_v2` | Apache-2.0 (code) | 4,689 | CVPR 2025 semi-body; diffusion — high quality, multi-GPU-ish |
 | `GVCLab/PersonaLive` | Apache-2.0 (code) | 4,268 | CVPR 2026 streaming portrait diffusion; weights build on `sd-image-variations` / `sd-vae-ft-mse` (**Stability terms — verify**); streaming strategy on 12 GB VRAM (upstream) |
 | `TEN-framework/ten-framework` | **Apache-2.0 + Agora conditions** | 11,250 | Full conv-AI framework (11.2k★); **cannot run on end-user devices, cannot compete with Agora RTC** — legal review before any use; overlaps LiveKit Agents |
 | `kyutai-labs/moshi` | Apache-2.0 | 11,625 | Full-duplex speech-text foundation model; genuine 200 ms-class duplex — **watchlist**, not 2026-shippable inside JARA's governed responder |
