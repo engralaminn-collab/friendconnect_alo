@@ -312,6 +312,14 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
           {(stageStatus === "checking" || stageStatus === "connecting") && (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" aria-label="Checking Jara" />
           )}
+          {stageStatus === "already" ? (
+            <span
+              className="text-[10px] px-2 py-0.5 rounded-full border border-violet-500/40 text-violet-300"
+              title="Jara is published from another member's device; this device receives her tracks"
+            >
+              Spectating · Jara presents from another device
+            </span>
+          ) : (
           <button
             type="button"
             className={`text-[10px] px-2 py-0.5 rounded-full border ${
@@ -336,6 +344,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
           >
             {publishEnabled ? "In room · tap to mute" : "Out of room · tap to join"}
           </button>
+          )}
         </div>
         <p className="text-[10px] leading-snug text-zinc-400">{statusDetail}</p>
 
