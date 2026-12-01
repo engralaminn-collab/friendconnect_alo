@@ -107,7 +107,7 @@ test('Socket.IO enforces handshake, session revocation, event authorization, and
   // realtime server authenticates against and `sessionToken` is the legacy
   // column. Writing only one produced a constraint failure.
   const sessionRow = (userId, token, expiresAt) => ({ userId, token, sessionToken: token, expiresAt })
-  await prisma.session.create({ data: sessionRow(ids.alice, tokens.alice, new Date(Date.now() + 60_000)) })
+  const aliceSession = await prisma.session.create({ data: sessionRow(ids.alice, tokens.alice, new Date(Date.now() + 60_000)) })
   await prisma.session.create({ data: sessionRow(ids.bob, tokens.bob, new Date(Date.now() + 60_000)) })
   await prisma.session.create({ data: sessionRow(ids.outsider, tokens.outsider, new Date(Date.now() + 60_000)) })
   await prisma.session.create({ data: sessionRow(ids.outsider, tokens.expired, new Date(Date.now() - 60_000)) })
@@ -160,7 +160,8 @@ test('Socket.IO enforces handshake, session revocation, event authorization, and
   assert.equal((await prisma.message.findUnique({ where: { id: message.id } })).status, 'SENT')
   assert.equal(await prisma.messageReaction.findFirst({ where: { messageId: message.id, userId: ids.outsider } }), null)
 
-  await prisma.session.deleteMany({ where: { token: tokens.alice } })
+  // Revoked the same way the app revokes (DELETE /api/sessions/[id]): by row id.
+  await prisma.session.delete({ where: { id: aliceSession.id } })
   aliceAgain.emit('message:seen', { messageId: message.id })
   await new Promise((resolve) => setTimeout(resolve, 200))
   assert.equal(aliceAgain.connected, false, 'revoked socket is disconnected before its event is handled')

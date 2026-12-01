@@ -47,8 +47,9 @@ local-*
 *.log
 dev.log
 dev.out.log
-test
-prompt
+# Never ignore whole top-level names like "test"/"prompt" — that silently hides
+# source directories anywhere in the tree. Ignore build output only.
+.next/
 
 server.log
 

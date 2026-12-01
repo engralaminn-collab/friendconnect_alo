@@ -119,6 +119,7 @@ for i in 1 2 3 4 5 6; do
   fi
   echo "  attempt $i: app=$APP socket=$SOCK"
 done
-curl -s "http://127.0.0.1:${PORT}/api/health" || true; echo
+# Detailed body requires the ops credential (anonymous callers get status only).
+curl -s ${METRICS_TOKEN:+-H "Authorization: Bearer ${METRICS_TOKEN}"} "http://127.0.0.1:${PORT}/api/health" || true; echo
 echo "FAIL: health check failed — run: pm2 logs --lines 100"
 exit 1

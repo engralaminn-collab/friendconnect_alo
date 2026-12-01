@@ -1,4 +1,4 @@
-import { json } from '@/lib/serialize'
+import { json, errorJson } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
 import { typedDb } from '@/lib/db-typed'
 import { isAIConfigured, getAIProvider, getAvailableModels } from '@/lib/ai'
@@ -8,8 +8,17 @@ import { getRendererCapability, probeRendererHealth } from '@/lib/jara-renderer'
 import { getSmsCapability } from '@/lib/jara-sms'
 import { listTools } from '@/lib/jara-tools'
 import { guardrailsEnabled } from '@/lib/jara-guardrails'
+import { requireSuperAdmin } from '@/lib/jara-admin'
 
 export async function GET() {
+  // This payload exposes internal provider/model/SMS/renderer configuration and
+  // triggers an outbound renderer probe — owner diagnostics, not a public
+  // status page. Super Admin only.
+  try {
+    await requireSuperAdmin()
+  } catch (e: any) {
+    return errorJson(e?.message === 'UNAUTHORIZED' ? 'Unauthorized' : 'Forbidden — Super Admin only', e?.status || 403)
+  }
   try {
     const liveRow = await typedDb.jaraConfig.findFirst({ where: { isLive: true }, orderBy: { version: 'desc' } }).catch(() => null)
     const live = liveRow || { version: 1, face: 'friendly', background: 'gradient-emerald', theme: 'light', voiceLanguage: 'bn', personality: 'friendly', llmProvider: 'ollama', llmModel: 'llama3.2', isLive: true }

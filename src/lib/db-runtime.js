@@ -71,7 +71,7 @@ function resolveDbPath() {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
     return p
   }
-  throw new Error('This runtime only supports SQLite DATABASE_URL (file:...). For MySQL run prisma generate on a host that can download Prisma engines.')
+  throw new Error('This runtime only supports SQLite DATABASE_URL (file:...). For MySQL use a mysql:// or mariadb:// DATABASE_URL with `npx prisma generate --schema prisma/schema.mysql.prisma` (see .env.example).')
 }
 
 let sqlite

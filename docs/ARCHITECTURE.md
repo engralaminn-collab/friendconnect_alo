@@ -22,7 +22,7 @@ Two Node processes serve the product, plus an optional TURN relay:
 | --- | --- | --- | --- |
 | `friendconnect` | `.next/standalone/server.js` | `PORT` (3000) | Next.js App Router: 133+ route handlers, server components, the UI |
 | `friendconnect-socket` | `socket-server.js` | `SOCKET_PORT` (3003) | Socket.IO: messaging, presence, typing, calls, reactions |
-| `friendconnect-turn` | bundled node-turn or Coturn | `TURN_PORT` (3478/udp) | WebRTC relay for calls across NATs |
+| Coturn (external / compose `turn` service) | TURN relay for A/V across NATs; `scripts/turn-server.js` is an optional developer fallback only (requires the uninstalled `node-turn` package) | `TURN_PORT` (3478/udp) |
 
 Caddy (or the dev gateway in `scripts/dev-all.cjs`) terminates TLS and
 reverse-proxies `/` to the app and `/socket.io` to the socket server, so the

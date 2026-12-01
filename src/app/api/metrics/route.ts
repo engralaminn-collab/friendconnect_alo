@@ -1,49 +1,17 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
 import { errorJson } from '@/lib/serialize'
-import { getSessionUser } from '@/lib/session'
-import { timingSafeEqual } from 'node:crypto'
-
-/**
- * Compare two secrets without leaking their length or content through timing.
- *
- * The previous check was `provided.length === expected.length && provided ===
- * expected`, which short-circuits on the first differing byte, so a caller could
- * recover a token byte by byte from response timing. Every other secret
- * comparison in this codebase (`socket-server.js`, `one-time-code.ts`,
- * `jara-sms-signature.ts`) already used a constant-time compare; this one was the
- * outlier.
- */
-function secretsMatch(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided, 'utf8')
-  const b = Buffer.from(expected, 'utf8')
-  if (a.length !== b.length) {
-    // Still compare something of equal length so the mismatch is not free.
-    timingSafeEqual(a, a)
-    return false
-  }
-  return timingSafeEqual(a, b)
-}
+import { isMetricsAuthorized } from '@/lib/metrics-auth'
 
 // Prometheus-style metrics endpoint.
 //
 // Scrapers cannot hold a session cookie, so access is granted one of two ways:
 //   1. `Authorization: Bearer $METRICS_TOKEN` (preferred for Prometheus), or
-//   2. an admin session (for humans poking at it in a browser).
+//   2. an admin / super-admin session (for humans poking at it in a browser).
 // If METRICS_TOKEN is unset, only admin sessions are accepted — the endpoint is
 // never anonymously readable.
 export async function GET(req: NextRequest) {
-  const expected = process.env.METRICS_TOKEN
-  const auth = req.headers.get('authorization') || ''
-  let allowed = false
-  if (expected) {
-    const provided = auth.startsWith('Bearer ') ? auth.slice(7) : ''
-    allowed = secretsMatch(provided, expected)
-  }
-  if (!allowed) {
-    const me = await getSessionUser().catch(() => null)
-    allowed = !!me && (me.role === 'admin' || me.role === 'superadmin')
-  }
+  const allowed = await isMetricsAuthorized(req)
   if (!allowed) return errorJson('Unauthorized', 401)
 
   const [users, messages, groups, calls, stories, sessions, files] = await Promise.all([

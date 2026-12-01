@@ -1,9 +1,13 @@
-# FriendConnect production image (Next.js standalone + socket server)
+# FriendConnect production image (Next.js standalone + socket server entrypoint)
 #
-# This image runs two processes from one build: the Next.js app (`server.js`) and
-# the realtime/call server (`socket-server.js`). Next's standalone tracer does
-# not follow CommonJS files outside the app graph, so the image copies the complete
-# npm production dependency tree plus the local realtime modules.
+# This image contains ONE process: the Next.js standalone server (`server.js`).
+# The realtime server (`socket-server.js`) and the TURN relay are separate
+# services that run this same image with a different command:
+#   - Docker Compose: the `socket` service runs `node socket-server.js`, TURN is coturn
+#   - PM2:            `friendconnect-socket` runs socket-server.js (ecosystem.config.cjs)
+# Next's standalone tracer does not follow CommonJS files outside the app graph,
+# so the image copies the complete npm production dependency tree plus the local
+# realtime modules.
 FROM node:22-bookworm AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -91,6 +95,7 @@ COPY --from=builder /app/src/lib/ws-token.cjs ./src/lib/ws-token.cjs
 COPY --from=builder /app/src/lib/file-access.cjs ./src/lib/file-access.cjs
 COPY --from=builder /app/src/lib/upload-security.cjs ./src/lib/upload-security.cjs
 COPY --from=builder /app/src/lib/session-registry.cjs ./src/lib/session-registry.cjs
+COPY --from=builder /app/src/lib/session-token.cjs ./src/lib/session-token.cjs
 COPY --from=builder /app/src/lib/call-sweep.cjs ./src/lib/call-sweep.cjs
 COPY --from=builder /app/src/lib/session-sweep.cjs ./src/lib/session-sweep.cjs
 COPY --from=builder /app/src/lib/story-sweep.cjs ./src/lib/story-sweep.cjs

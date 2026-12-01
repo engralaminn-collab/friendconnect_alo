@@ -10,13 +10,20 @@ import {
 } from '@/lib/two-factor'
 import { audit } from '@/lib/audit'
 import { errorJson, json } from '@/lib/serialize'
-import { rateLimit } from '@/lib/cache'
+import { rateLimit, getCache } from '@/lib/cache'
+import { scopedIpLimit, perIdentifierKey } from '@/lib/ip-rate-budget'
 import { handleRouteError } from '@/lib/api-errors'
+
+const MAX_IDENT_FAILURES = 10
+const IDENT_FAILURE_WINDOW_SECONDS = 15 * 60
 
 export async function POST(req: NextRequest) {
   try {
     const ip = clientIp(req) || 'unknown'
-    const rl = await rateLimit(`login:${ip}`, 10, 60)
+    // Untrusted-proxy mode shares one ceiling across all clients; raise it so it
+    // cannot be used to lock out every user. Per-account limiting happens below.
+    const ipBudget = scopedIpLimit(ip, 10, 60)
+    const rl = await rateLimit(`login:${ipBudget.bucket}`, ipBudget.limit, ipBudget.windowSeconds)
     if (!rl.allowed) return errorJson('Too many login attempts. Try again in a minute.', 429)
 
     const body = await req.json()
@@ -27,12 +34,26 @@ export async function POST(req: NextRequest) {
       return errorJson('Username/email and password are required', 400)
     }
 
+    // Per-account credential-stuffing limit, independent of source IP: 10 failed
+    // attempts per 15 minutes per account identifier. The identifier itself is
+    // never written to the bucket key (SHA-256 prefix only). Checked without
+    // incrementing so that a benign 10th attempt is not what blocks the owner;
+    // the counter is incremented only on failure and cleared on success.
+    const identKey = perIdentifierKey('login:ident', userInput)
+    if (identKey) {
+      const identAttempts = (await getCache().get<number>(identKey)) ?? 0
+      if (identAttempts >= MAX_IDENT_FAILURES) {
+        return errorJson('Too many attempts for this account. Try again in 15 minutes.', 429)
+      }
+    }
+
     const user = await db.user.findFirst({
       where: { OR: [{ username: userInput }, { email: userInput }] },
     })
 
     const passwordOk = user?.passwordHash ? await verifyPassword(password, user.passwordHash) : false
     if (!user || !user.passwordHash || !passwordOk) {
+      if (identKey) await getCache().incr(identKey, IDENT_FAILURE_WINDOW_SECONDS)
       await audit({ action: 'login_failed', ip, meta: { identifier: userInput } })
       return errorJson('Invalid username/email or password', 401)
     }
@@ -67,6 +88,7 @@ export async function POST(req: NextRequest) {
     }
 
     const userAgent = req.headers.get('user-agent') || undefined
+    if (identKey) await getCache().del(identKey)
     const token = await createSession(user.id, { userAgent, ip })
     await setSessionCookie(token)
     await audit({ userId: user.id, action: 'login', ip, userAgent })

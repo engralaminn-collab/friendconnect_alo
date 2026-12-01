@@ -93,7 +93,11 @@ Services (PM2):
 |---|---|---|
 | `friendconnect` | `PORT` (3000) | Next.js |
 | `friendconnect-socket` | `SOCKET_PORT` (3003) | Realtime + scheduled jobs |
-| `friendconnect-turn` | `TURN_PORT` (3478/udp) | TURN relay for calls (`TURN_ENABLED=false` to skip) |
+
+TURN is **not** a bundled dependency. The production TURN relay is Coturn (see the `turn` service
+in `docker-compose.yml` or `coturn/install.sh`). `scripts/turn-server.js` is only a developer
+fallback that works when the optional `node-turn` package is installed (`TURN_ENABLED=true`,
+default off); `ecosystem.config.cjs` refuses to start a TURN process otherwise.
 
 Ports and all settings come from `.env` (`ecosystem.config.cjs` passes it to every process).
 Caddy terminates TLS and reverse-proxies `/` → `PORT` and `/socket.io` → `SOCKET_PORT`.
@@ -148,10 +152,11 @@ Deployment to the confirmed target, and the access it requires:
 1. **Use HTTPS.** Browsers block the camera and microphone on `http://<ip>` pages, so calls and
    voice notes cannot work there. Point a domain at the server and use Caddy (`Caddyfile.production`).
    The app now shows a clear message instead of failing silently.
-2. **TURN for different networks.** Calls between mobile data and WiFi need a relay. Set
-   `TURN_EXTERNAL_IP=<server public ip>` (bundled node-turn) or install Coturn, and open UDP `3478`
-   plus `49152-65535` in the firewall.
-3. **Restart both processes after deploys:** `pm2 restart friendconnect friendconnect-socket friendconnect-turn`.
+2. **TURN for different networks.** Calls between mobile data and WiFi need a relay. Deploy
+   Coturn (`docker-compose.yml` `turn` service or `coturn/install.sh`) and set
+   `TURN_SERVERS`, `TURN_USERNAME`/`TURN_PASSWORD` (or `TURN_SECRET`) and `TURN_EXTERNAL_IP=<server public ip>`;
+   open UDP `3478` plus `49152-65535` in the firewall.
+3. **Restart both processes after deploys:** `pm2 restart friendconnect friendconnect-socket`.
    Check `GET /api/webrtc/health` and `GET :3003/health`.
 
 ## Health

@@ -29,7 +29,21 @@ const env = { ...dotenv, NODE_ENV: 'production', APP_DIR }
 const PORT = Number(env.PORT || 3000)
 const SOCKET_PORT = Number(env.SOCKET_PORT || 3003)
 const NAME = env.PM2_NAME || 'friendconnect'
-const TURN_ENABLED = (env.TURN_ENABLED || 'true') !== 'false'
+// TURN is provided by the bundled `coturn` deployment (docker-compose `turn`
+// service or `coturn/install.sh`). `scripts/turn-server.js` is a developer
+// fallback that only works when the optional `node-turn` module is installed;
+// without it the process starts, logs that it disabled itself, and relays
+// nothing. Starting it in production produces a zombie PM2 entry that looks
+// like a running TURN relay, so gate it on an explicit opt-in.
+const TURN_ENABLED = (env.TURN_ENABLED || 'false') === 'true'
+const NODE_TURN_INSTALLED = (() => {
+  try {
+    require.resolve('node-turn')
+    return true
+  } catch {
+    return false
+  }
+})()
 
 const common = {
   cwd: APP_DIR,
@@ -65,7 +79,7 @@ const apps = [
   },
 ]
 
-if (TURN_ENABLED) {
+if (TURN_ENABLED && NODE_TURN_INSTALLED) {
   apps.push({
     ...common,
     name: `${NAME}-turn`,
@@ -75,6 +89,13 @@ if (TURN_ENABLED) {
     out_file: './logs/turn-out.log',
     error_file: './logs/turn-error.log',
   })
+}
+
+if (TURN_ENABLED && !NODE_TURN_INSTALLED) {
+  console.warn(
+    '[ecosystem] TURN_ENABLED=true but the optional `node-turn` package is not installed. ' +
+      'Not starting friendconnect-turn. Deploy Coturn instead (see README “Calls” and coturn/install.sh).',
+  )
 }
 
 module.exports = { apps }

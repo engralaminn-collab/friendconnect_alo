@@ -80,6 +80,7 @@ COPY --from=builder /app/src/lib/ws-token.cjs ./src/lib/ws-token.cjs
 COPY --from=builder /app/src/lib/file-access.cjs ./src/lib/file-access.cjs
 COPY --from=builder /app/src/lib/upload-security.cjs ./src/lib/upload-security.cjs
 COPY --from=builder /app/src/lib/session-registry.cjs ./src/lib/session-registry.cjs
+COPY --from=builder /app/src/lib/session-token.cjs ./src/lib/session-token.cjs
 COPY --from=builder /app/src/lib/call-sweep.cjs ./src/lib/call-sweep.cjs
 COPY --from=builder /app/src/lib/session-sweep.cjs ./src/lib/session-sweep.cjs
 COPY --from=builder /app/src/lib/story-sweep.cjs ./src/lib/story-sweep.cjs

@@ -82,7 +82,7 @@ function checkUrlShape(name, { schemes }) {
   note(name)
 }
 
-checkUrlShape('DATABASE_URL', { schemes: ['file', 'mysql', 'mariadb', 'postgresql', 'postgres'] })
+checkUrlShape('DATABASE_URL', { schemes: ['file', 'mysql', 'mariadb'] })
 checkUrlShape('REDIS_URL', { schemes: ['redis', 'rediss'] })
 for (const name of ['APP_URL', 'NEXTAUTH_URL', 'NEXT_PUBLIC_APP_URL', 'SOCKET_INTERNAL_URL', 'APP_INTERNAL_URL', 'NEXT_PUBLIC_SOCKET_URL']) {
   checkUrlShape(name, { schemes: ['http', 'https'] })
@@ -96,7 +96,7 @@ function checkPort(name) {
   if (!Number.isInteger(n) || n < 1 || n > 65535) problems.push(`${name} must be an integer between 1 and 65535`)
   else note(name)
 }
-for (const name of ['PORT', 'SOCKET_PORT', 'TURN_PORT', 'CHAT_SERVICE_PORT', 'APP_PORT']) checkPort(name)
+for (const name of ['PORT', 'SOCKET_PORT', 'TURN_PORT', 'APP_PORT']) checkPort(name)
 
 // ---------- duplicate key detection in env files ----------
 //

@@ -1,4 +1,38 @@
+# Production-shaped Compose stack for FriendConnect.
+#
+# Topology (best practice for this codebase):
+#   caddy -> app (Next.js, :3000) and socket (realtime, :3003)
+#   app + socket  -> mysql 8 (Prisma)   [NOT shared SQLite: two processes writing
+#                                         one SQLite file is unsafe under load]
+#   both          -> redis (rate limits, Socket.IO adapter rooms)
+#   turn          -> coturn (distinct profile; requires public IP)
+#
+# Required .env values: MYSQL_PASSWORD, MYSQL_ROOT_PASSWORD, TURN_PASSWORD,
+# TURN_EXTERNAL_IP and DATABASE_URL (mysql://friendconnect:<MYSQL_PASSWORD>@mysql:3306/friendconnect).
+# For a throwaway single-node evaluation you may set DATABASE_URL=file:./db/custom.db
+# instead; the app and socket process will share that SQLite volume, which is NOT
+# safe under concurrent write load — use it for local eval only, never for real users.
 services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: friendconnect
+      MYSQL_USER: friendconnect
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+    ports:
+      - "127.0.0.1:3306:3306"
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -20,7 +54,7 @@ services:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
-      DATABASE_URL: file:./db/custom.db
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (mysql://friendconnect:<MYSQL_PASSWORD>@mysql:3306/friendconnect, or file:./db/custom.db for a throwaway eval)}
       REDIS_URL: redis://redis:6379
       SOCKET_INTERNAL_URL: http://socket:3003
       TURN_SERVERS: ${TURN_PUBLIC:-turn:127.0.0.1:3478}
@@ -28,6 +62,11 @@ services:
       TURN_PASSWORD: ${TURN_PASSWORD:?set TURN_PASSWORD}
       TURN_REALM: friendconnect
       TRUST_PROXY: ${TRUST_PROXY:-true}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "${APP_BIND_HOST:-127.0.0.1}:3000:3000"
     volumes:
@@ -44,10 +83,20 @@ services:
       NODE_ENV: production
       SOCKET_PORT: 3003
       APP_INTERNAL_URL: http://app:3000
-      DATABASE_URL: file:./db/custom.db
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       REDIS_URL: redis://redis:6379
+    depends_on:
+      app:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
-      - "3003:3003"
+      # Only the Caddy edge needs to reach the socket server; keep the raw port
+      # on the loopback interface instead of publishing it on every NIC. Override
+      # with SOCKET_BIND_HOST only if a direct operator path is required.
+      - "${SOCKET_BIND_HOST:-127.0.0.1}:3003:3003"
     volumes:
       - sqlite_data:/app/db
       - uploads:/app/upload
@@ -94,6 +143,7 @@ services:
       - caddy_config:/config
 
 volumes:
+  mysql_data:
   redis_data:
   uploads:
   sqlite_data:
