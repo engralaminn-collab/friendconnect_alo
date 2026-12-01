@@ -6,6 +6,9 @@ on:
     branches:
       - main
       - master
+      # Temporary: lets CI run on this PR-candidate branch without opening a PR.
+      # Remove when the branch is merged (main triggers CI anyway).
+      - arena/ab5255d9-friendconnect-alo
   pull_request:
     branches:
       - main
