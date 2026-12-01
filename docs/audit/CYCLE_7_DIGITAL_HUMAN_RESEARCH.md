@@ -1,6 +1,6 @@
 # Cycle 7 — Open-Source Digital Human & Real-Time Video/Audio Research
 
-**Date:** 2026-12-02 · **Branch:** `arena/ab5255d9-friendconnect-alo` (PR #28 open, not merged) · **Base:** `main` `896f24f` · **Tip investigated:** `c813dce`
+**Date:** 2026-12-02 · **Branch:** `arena/ab5255d9-friendconnect-alo` (PR #28 open, not merged) · **Base:** `main` `896f24f` · **Tip investigated:** `b878af3` (code tip `57ec41b`, CI-green; PR #28 head)
 **Mode:** research + comparison only. No code was replaced, no service removed, no production/`.env`/database/deploy change, PR #28 untouched (not merged). `mini-services/chat-service` preserved. All Cycle 1–6 work intact.
 
 **Method:** every mandatory URL was opened via the GitHub API on 2026-12-02 (metadata, source tree, README, license files, source-file search). Where a mandatory entry turned out to be a fork/copy of a larger canonical project, the canonical project was investigated too and is listed separately. Additional candidates were found via topic searches (`digital-human`, `musetalk`, `talking-head`). Nothing below is based on screenshots or marketing alone; performance numbers are labeled as upstream-reported, our own measurement, or unverified.
@@ -17,6 +17,37 @@
 6. **Acceptance remains unclaimed.** Two humans + JARA on separate devices/networks on separate ISPs has not been run; no number of green CI jobs changes that. Section 9 is the exact protocol to close it.
 
 ## 1. Repository-by-repository source inspection
+
+### 1.0 Maintenance snapshot (releases checked 2026-12-02)
+
+| Repo | Latest release | Released | Last push | Open issues | Read |
+|---|---|---|---|---|---|
+| honwee/mynah | v0.1.0 | 2026-10-11 | 2026-10-24 | 2 | young project, tight issue tracker |
+| datascale-ai/opentalking | v0.1.0 | 2026-06-15 | 2026-09-04 | 26 | slower cadence — watch |
+| HumanAIGC-Engineering/OpenAvatarChat | 0.6.0 | 2026-04-17 | 2026-07-31 | 165 | heaviest issue tracker; needs triage care |
+| vladimirvalcourt/cyberverse | — | — | 2026-06-20 | 0 | 2★ copy — ignore |
+| RRUmRR/CyberVerse2 | — | — | 2026-04-29 | 0 | 0★ copy — ignore |
+| dsd2077/CyberVerse (canonical) | v0.1.0 | 2026-05-16 | 2026-11-30 | 6 | active |
+| anthony-rm/livetalking | none | — | 2026-11-19 | 0 | course fork — not canonical |
+| lipku/LiveTalking (canonical) | v2.0.5 | 2026-11-26 | 2026-11-30 | 241 | most actively maintained LiveTalking lineage |
+| PunithVT/ai-avatar-system | none | — | 2026-11-13 | 0 | active commits, no tags |
+| Soul-AILab/SoulX-FlashHead | none (weights on HF) | — | 2026-11-30 | 34 | hot, releases via HF weights |
+| Soul-AILab/SoulX-LiveAct | none | — | 2026-06-15 | 24 | excluded (no license) |
+| aigc3d/LAM | none | — | 2026-06-10 | 81 | code mature; slow cadence |
+| aigc3d/LAM_Audio2Expression | none | — | 2025-10-24 | 20 | dormant-ish — acceptable for stable model |
+| ath92/realtime-avatar | none | — | 2026-10-30 | 0 | spike-quality reference, not a dependency |
+| ZoreAnuj/nosi | none | — | 2026-03-20 | 0 | unmaintained-looking |
+| pipecat-ai/pipecat | v1.17.0 | 2026-11-22 | 2026-12-01 | 600 | very active |
+| livekit/agents | livekit-agents@1.9.0 | 2026-11-25 | 2026-12-01 | 1044 | very active |
+| versatica/mediasoup | rust-0.33.2 | 2026-11-04 | 2026-11-30 | 36 | stable, mature |
+| meetecho/janus-gateway | tag-based, no “latest” | — | 2026-11-30 | 19 | mature; GPL-3 excludes |
+| pion/webrtc | v5.0.0-rc.5 | 2026-11-27 | 2026-12-01 | 106 | RC line active |
+| jitsi/jitsi-meet | stable/11509 | 2026-11-16 | 2026-12-01 | 282 | mature |
+| TMElyralab/MuseTalk | none | — | 2026-11-30 | n/d | active commits, tagless |
+| TEN-framework/ten-framework | 0.11.77 | 2026-11-24 | 2026-11-30 | n/d | frequent releases; license-gated for us |
+| antgroup/echomimic_v2 | none | — | 2026-11-17 | n/d | active commits |
+
+Release tags above were fetched from the GitHub API on 2026-12-02; “none” = no releases published (weights/models distributed via HF/ModelScope where applicable).
 
 ### 1.1 Complete digital-human platforms
 
@@ -330,6 +361,26 @@ interrupt: VAD speech onset during JARA speech → cancel TTS+avatar mid-sentenc
 
 ## 8. Integration feasibility vs Cycle 6 code
 
+### 8.0 Cycle 6 — file-by-file source inspection (the baseline every comparison uses)
+
+Opened at `b878af3` on 2026-12-02 (after the sandbox re-provisioned git metadata to `main` — the working tree was verified byte-identical to the remote tip before `git reset --hard` restored the branch; see Section 14). Line counts are physical lines.
+
+| File | LOC | Role | What is verified | Honest limits |
+|---|---|---|---|---|
+| `src/lib/jara-media-publisher.ts` | 137 | Connects to `fc-<conversationId>` as Jara; publishes `canvas.captureStream()` (video) and `jaraOutgoingAudioTrack()` (audio); `reconnectPolicy: () => null` | CI `livekit-media-e2e` (run #46619061378): Bob received tile | Real devices/Safari/iOS captureStream behavior untested; canvas must stay visible/unpaused |
+| `src/lib/jara-audio-bus.ts` | 83 | One Web Audio graph: TTS element → speakers + outgoing track + lip-sync analyser | CI media e2e (audio track published); analyser wired to GLB mouth | Browser speechSynthesis can never be captured (documented); no acoustic echo path for published voice |
+| `src/lib/livekit-jara-token.ts` | 52 | `AccessToken`: `identity=JARA_ID`, `name='Jara · AI Assistant'`, `metadata={isAI:true,participantKind:'jara-ai'}`, **grants roomJoin+canPublish only**, `canSubscribe:false`, `canPublishData:false`, TTL 1h | 81/81 unit tests incl. tampered-secret rejection, `exp−nbf = TTL` (no `iat` claim in SDK) | TTL 1h — long-running calls rely on the SFU keeping the joined connection alive past token expiry (standard LiveKit behavior); no re-mint flow in the client |
+| `src/app/api/livekit/jara-participant/route.ts` | 113 | The only path to a Jara publish token. Order of checks: 401 auth → 400 malformed (conversationId ≤191) → 403 not member/blocked → 403/503 kill switch → 409 Jara-not-a-member → 503 SFU unconfigured → **single-publisher listParticipants guard → 409 alreadyInCall** → mint | Integration tests (401/403/409 Jara-not-member/400) local+CI; single-publisher guard untested at integration level (needs live SFU with Jara present — exercised only in media e2e) | TOCTOU race: two devices can both list “Jara absent” and both mint before either joins — SFU duplicate-identity kick is the backstop; client surfaces failed join honestly, no corruption. `listParticipants` failure ⇒ proceed without check (documented) |
+| `src/app/api/jara/tts/route.ts` | 58 | Governed TTS: 401 → kill switch (`calls`) → `rateLimit('jara-tts:<id>', 30/60s)` → 413 >1200 chars → 503 `{configured:false}` when no provider | Route build-time registered; governed gates unit-reviewed; **no provider-backed synthesis test exists anywhere** | One-shot base64 (no streaming) — long replies add latency; Bangla quality unmeasured (provider-dependent); 30 req/min per user is also the voice-call budget |
+| `src/components/chat/JaraCallStage.tsx` | 378 | In-call stage: publish grant flow, spectator mode (“Spectating · Jara presents from another device” static badge, `isPublisherRef=false` blocks local synth ⇒ no double audio), “Ask Jara” via `message:new`, replies TTS'd via bus | CI e2e (Bob saw spectator state); type/lint/unit green | Text-turn only in group mode — **no VAD, no end-of-turn model, no mid-sentence barge-in for published replies** (1:1 `JaraVoiceCall` has barge-in; group does not); reply voice requires server TTS |
+| `src/components/chat/GroupCallView.tsx` | 387 | Real LiveKit client (rewritten in Cycle 6; was a never-connected placeholder): joins, publishes mic/cam, subscribes/renders tiles, hidden audio `<audio play()>`, AI-labelled tiles via `isAI`, leave/cleanup | CI media e2e end-to-end | Jara's published tracks carry no simulcast; `adaptiveStream/dynacast` enabled for humans but Jara publisher uses neither |
+| `src/components/jara/JaraHumanAvatar.tsx` | 380 | three.js GLB head, 52 ARKit-style blendshapes, blinks/breathing/mood, reduced-motion & low-resource modes, labeled SVG fallback, `preserveDrawingBuffer` + canvas handoff | Unit-tested lipsync math (`jara-lipsync`); build compiles; **pixel output never machine-verified** | Low-fidelity facemesh — the single largest perceptual gap vs researched alternatives |
+| `src/components/chat/CallView.tsx` | 373 | Private 1:1 P2P WebRTC view; `isJaraPeer` renders local avatar, honest label (“private 1:1 calls cannot carry it as a track”) | Build/lint/type green | No Jara track possible in P2P (no relay) — by design; label is the mitigation |
+| `socket-server.js` (relay region ~lines 960–1080) | unchanged this cycle | Signaling relay `call:*` events; `inCall` set; per-event block/permission re-check (`canInteract`); server-side call state transitions | Integration `socket-authz` | P2P-only signaling; group path does not use it |
+| Control plane (Cycle 1–5, unchanged) | — | Session digests at rest, per-account stuffing limits, `canSendInConversation` block checks (all `isJaraId` peers pass), `assertJaraEnabled`, `rateLimit` budget, metrics/health bearer, CI throwaway SFU creds, `METRICS_TOKEN` | `test:security` 171/171; CI integration | Kill switch mid-call takes effect on TTS/responder requests; the *connection* Jara already published is not forcibly dropped (no SFU admin revoke wiring) — removal from conversation revokes on next token issue only |
+
+Cross-cutting honest limits: (1) spectator grant is first-come-first-served with a TOCTOU window; (2) Jara hears nobody in group calls today (no STT/VAD in stage) — she responds to explicit “Ask Jara” messages only; (3) room JWTs are not re-validated mid-call at the application layer (SFU enforces); (4) no acoustic echo cancellation reference for Jara's own published voice returning via participants' speakers; (5) none of the above is observable as “human” until devices are tested.
+
 | Cycle 6 asset | Track 1 | Track 2 |
 |---|---|---|
 | `JaraCallStage.tsx` (publish orchestration, spectator mode) | unchanged | unchanged |
@@ -436,6 +487,12 @@ Exclusions with reasons: #9 (no license), #13 (not real-time, 0★), #16–19 (t
 | **P4** | Optional: re-host governed responder inside `livekit/agents` for tool use; Super-Admin gated | P2 | revert to message responder |
 | **P4** | PWA/device matrix run incl. low-end Android + iOS 17+; measure fps/VRAM/battery | P1–P3 | — |
 | **P5** | Update `docs/JARA_LIVE_AVATAR.md` + ADRs; PR #28 body evidence; only then acceptance claim | P0–P4 | — |
+
+## 14. Addendum — provenance of this investigation (2026-12-02)
+
+- The sandbox re-provisioned between turns and reset `.git` to `main` (`896f24f`) with all Cycle 1–7 work appearing as uncommitted changes. The working tree was verified **byte-identical** to remote tip `b878af3` by hashing every file the diff named (55 files, 0 mismatches; the 43 tracked modifications also diffed empty). The branch was restored with `git reset --hard b878af3`; nothing was lost, re-created, or force-pushed.
+- All repository facts (stars, licenses, push dates, issues, releases) were queried live from `api.github.com` on 2026-12-02. GPU/FPS figures labeled “upstream” were taken from READMEs and were **not** reproduced in this environment (no GPU). Model-weight licenses hosted on Hugging Face/ModelScope could not be reached from this sandbox and are marked UNVERIFIED where load-bearing (LAM, FlashHead Lite/LTX, PersonaLive's SD-vae base, EchomiMIC weights).
+- Claims tied to FriendConnect runtime were verified against the working tree and CI runs cited inline; claims that would require devices, networks, GPUs, or provider accounts are listed as BLOCKED in Section 10, not asserted.
 
 ## 13. Honest closing statement
 
