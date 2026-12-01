@@ -10,10 +10,11 @@
  *   breathing sway, and mood-aware brow/eye expressions.
  * - It is NOT a pre-rendered video, NOT a canvas 2D drawing, NOT an SVG
  *   illustration, and NOT a remote avatar service.
- * - It is NOT an outgoing WebRTC video track: the WebRTC peer connection does
- *   not carry the rendered avatar to the other party (that requires a separate
- *   GPU render pipeline or a managed avatar service). Callers must label this
- *   honestly in the UI.
+ * - It CAN be an outgoing media track: `HTMLCanvasElement.captureStream()` on
+ *   this renderer's canvas carries the live frames into a LiveKit/WebRTC video
+ *   track (see `src/lib/jara-media-publisher.ts`). The component exposes its
+ *   canvas via the `onCanvas` prop for exactly that purpose. Capture requires
+ *   `preserveDrawingBuffer: true`, which is set unconditionally below.
  *
  * Asset: facecap.glb ships in this repository (see public/avatar/NOTICE.md).
  * Deployments may substitute their own ARKit-blendshape-compatible human GLB by
@@ -54,6 +55,12 @@ export interface JaraHumanAvatarProps {
   className?: string
   /** Called when the renderer settles into "3d" or "fallback". */
   onRendererStatus?: (status: JaraRendererStatus) => void
+  /**
+   * Called with the live WebGL canvas once rendering starts (and with null on
+   * teardown). Used to capture outgoing media tracks; callers must not mutate
+   * the canvas.
+   */
+  onCanvas?: (canvas: HTMLCanvasElement | null) => void
 }
 
 const SIZE_PX: Record<"sm" | "md" | "lg", { w: number; h: number }> = {
@@ -82,10 +89,15 @@ export function JaraHumanAvatar({
   reducedMotion = false,
   className = "",
   onRendererStatus,
+  onCanvas,
 }: JaraHumanAvatarProps) {
   const mountRef = useRef<HTMLDivElement>(null)
+  const onCanvasRef = useRef(onCanvas)
   const moodRef = useRef(mood)
   const levelRef = useRef(speakingLevel)
+  useEffect(() => {
+    onCanvasRef.current = onCanvas
+  }, [onCanvas])
   const [status, setStatus] = useState<JaraRendererStatus>("loading")
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false)
 
@@ -128,7 +140,10 @@ export function JaraHumanAvatar({
     const cleanup: Array<() => void> = []
 
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" })
+      // preserveDrawingBuffer is required so the canvas can be captured into a
+      // WebRTC/LiveKit video track (captureStream). Without it, captured frames
+      // can come back blank. The cost is one extra buffer copy per frame.
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance", preserveDrawingBuffer: true })
     } catch {
       setStatus("fallback")
       return
@@ -139,6 +154,7 @@ export function JaraHumanAvatar({
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.05
     mount.appendChild(renderer.domElement)
+    onCanvasRef.current?.(renderer.domElement)
 
     const scene = new THREE.Scene()
 
@@ -316,6 +332,11 @@ export function JaraHumanAvatar({
         } catch {
           /* best effort */
         }
+      }
+      try {
+        onCanvasRef.current?.(null)
+      } catch {
+        /* best effort */
       }
     }
     // Recreate the scene only when sizing/motion policy changes — mood and level are read via refs.

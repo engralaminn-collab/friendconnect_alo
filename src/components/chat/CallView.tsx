@@ -266,7 +266,7 @@ export function CallView({
           />
           <div className="mt-4 text-white text-lg font-semibold relative">{presentation?.identity?.displayName || call.peer.name}</div>
           <div className="text-white/80 text-xs relative">AI digital human • {presentation?.temporary ? 'Temporary' : 'Default'} profile • {clothingLabel(presentation?.appearance?.clothing)}</div>
-          <div className="text-amber-300/90 text-[11px] relative mt-1">In-browser 3D WebGL avatar — not an outgoing video track; GPU avatar video not configured</div>
+          <div className="text-amber-300/90 text-[11px] relative mt-1">In-browser 3D WebGL avatar — private 1:1 calls cannot carry it as a track (no media relay); in LiveKit group calls Jara publishes this avatar into the room</div>
         </div>
       )}
 
@@ -307,7 +307,7 @@ export function CallView({
             </div>
           )}
           {isJaraPeer && (
-            <div className="text-[11px] text-amber-300/90 relative">Renderer: real-time 3D WebGL avatar on this device — not an outgoing WebRTC video track</div>
+            <div className="text-[11px] text-amber-300/90 relative">Renderer: real-time 3D WebGL avatar on this device — local-only in 1:1 calls; an outgoing LiveKit track in LiveKit group calls</div>
           )}
           {status === "Connected" && (
             <div className="text-zinc-400 relative">

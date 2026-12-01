@@ -75,6 +75,12 @@ export default defineConfig({
       APP_ORIGIN: BASE_URL,
       NEXTAUTH_SECRET: 'e2e-only-not-a-production-secret',
       REDIS_URL: '',
+      // Only present when the live-media spec is intentionally exercised
+      // (CI sets these after starting a LiveKit SFU). Absent → SFU-dependent
+      // code paths stay honestly unconfigured and their specs self-skip.
+      LIVEKIT_URL: process.env.E2E_LIVEKIT_URL || '',
+      LIVEKIT_API_KEY: process.env.E2E_LIVEKIT_API_KEY || '',
+      LIVEKIT_API_SECRET: process.env.E2E_LIVEKIT_API_SECRET || '',
     },
   },
 })
