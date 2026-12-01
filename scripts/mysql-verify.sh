@@ -20,7 +20,16 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 
 CONTAINER="${MYSQL_CONTAINER:-fc-verify-mysql}"
-PORT="${MYSQL_PORT:-33306}"
+# Default to an OS-assigned free port instead of a fixed one: a fixed host port
+# (33306) collided with a port already in use on a shared CI runner, failing the
+# job before MySQL could start — nothing to do with the schema or the app.
+# Set MYSQL_PORT explicitly to pin it.
+if [ -n "${MYSQL_PORT:-}" ]; then
+  PORT="$MYSQL_PORT"
+else
+  PORT="$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})')"
+fi
+[ -n "$PORT" ] || { echo "FAIL: could not allocate a free port for MySQL"; exit 1; }
 DB="friendconnect_verify"
 # Throwaway credentials for a container that lives for the length of this script.
 USER_NAME="fcverify"
