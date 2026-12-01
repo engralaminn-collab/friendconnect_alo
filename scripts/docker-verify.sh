@@ -252,7 +252,12 @@ if [ -z "$(docker ps -q --filter "name=^/${APP_CONTAINER}$")" ]; then
 else
   fail "application container did not stop"
 fi
-docker stop --timeout 15 "$SOCKET_CONTAINER" >/dev/null 2>&1
+docker stop --timeout 15 "$SOCKET_CONTAINER" >/dev/null 2>&1 || echo "WARN: docker stop $SOCKET_CONTAINER returned non-zero (see container logs)"
+# Tolerate daemon lag: poll briefly instead of a single ps snapshot.
+for _ in $(seq 1 10); do
+  [ -z "$(docker ps -q --filter "name=^/${SOCKET_CONTAINER}$")" ] && break
+  sleep 1
+done
 if [ -z "$(docker ps -q --filter "name=^/${SOCKET_CONTAINER}$")" ]; then
   pass "realtime container stops cleanly on SIGTERM"
 else

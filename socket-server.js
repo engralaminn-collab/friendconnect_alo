@@ -1270,6 +1270,14 @@ server.listen(PORT, HOST, () => {
 })
 
 process.on('SIGTERM', async () => {
-  await prisma.$disconnect()
+  // Socket.IO holds long-lived WebSocket/polling connections, so server.close()
+  // can wait forever for peers that never disconnect — docker stop then falls
+  // through to SIGKILL. Force client connections closed, disconnect Prisma, and
+  // exit on a hard deadline so shutdown is deterministic.
+  const force = setTimeout(() => process.exit(1), 8000)
+  force.unref?.()
+  try { await prisma.$disconnect() } catch {}
+  try { io.close() } catch {}
+  try { server.closeAllConnections?.() } catch {}
   server.close(() => process.exit(0))
 })
