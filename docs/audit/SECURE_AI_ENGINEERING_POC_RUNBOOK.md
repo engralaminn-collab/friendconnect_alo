@@ -64,7 +64,7 @@ Transport = existing verified SMS webhook (signature + `JARA_SUPER_ADMIN_SMS_NUM
 | Existing `tests/unit/pwa-jara-and-agent-bridge.test.ts` | ✅ 5/5 pass (no regressions) |
 | Dev server smoke (`next dev -p 3100`) | ✅ route compiles; anonymous `GET` and `POST /api/admin/engineering-department` both return **401** (gate holds before any logic) |
 | Authenticated browser acceptance | ⛔ **Not possible here** — no database is provisioned in this sandbox (better-sqlite3 native build is blocked by TLS reset to nodejs.org) and **no Super Admin credentials exist**; seeding users would touch a database, which is unauthorized. Two-device/browser proof remains an owner-environment task. |
-| CI status of this branch | ⏳ Not run yet — no push/PR requested for these changes; will be reported after push. PR #28 head remains `0cbd74e` (7/7 green) and is **not merged**. |
+| CI on `ff9847a` (push run 46652293635) | ✅ **All 7 jobs success** (Install/Lint/Typecheck/Build, MySQL 8, LiveKit media e2e, Docker build, Coturn, Redis 7, Compose topology) — 2026-12-02; sibling PR run 46652305644 was still in progress at write time (expected success/duplicate-cancel) |
 
 Unit-test execution via `npm ci` required `--ignore-scripts` (native header download blocked); pure-TS/tsx tests run fine.
 
