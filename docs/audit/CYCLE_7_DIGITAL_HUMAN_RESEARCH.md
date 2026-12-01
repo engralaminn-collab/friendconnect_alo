@@ -52,7 +52,7 @@
 
 - The two mandatory `cyberverse` URLs are low-star copies of the same README family; the live project is `dsd2077/CyberVerse`; search results show the same project rehosted under other orgs (e.g. `Lynpoint/CyberVerse`, same description); treat all as one project family.
 - Full-duplex video calls (~1.5 s first frame, upstream), P2P WebRTC + embedded TURN, PersonaAgent foreground + SubAgent background tasks, per-character memory + RAG, plugin stack (brain/voice/hearing/tools/memory/face), local **FlashHead** and **LiveAct** engines, plus cloud APIs (Baidu Xiling, Xunfei, Vidu S1 — Chinese vendors). Hardware table (upstream): FlashHead 512×512 @ 25+ FPS on 1×RTX 5090; LiveAct 18B @ 20 FPS on 2×RTX PRO 6000.
-- **License: GPL-3.0 — copyleft.** FriendConnect is a private codebase (`private: true`). Linking/embeding GPL code into the app would obligate GPL distribution of the combined work; running it strictly as a separate network service avoids derivative-work questions for FriendConnect itself, but legal review is mandatory before any adoption, and the cloud-vendor integrations are not self-hosted-friendly.
+- **License: GPL-3.0 — copyleft.** FriendConnect is a private codebase (`private: true`). Linking/embedding GPL code into the app would obligate GPL distribution of the combined work; running it strictly as a separate network service avoids derivative-work questions for FriendConnect itself, but legal review is mandatory before any adoption, and the cloud-vendor integrations are not self-hosted-friendly.
 - Ethics flag: marketing targets "someone you lost" replicas — the same capability FriendConnect exposes only behind consent gates; the project's demos are not usable as consent evidence.
 - **Verdict for JARA:** **study, do not embed.** Best feature checklist for "what JARA should eventually feel like"; architecture insights (foreground persona + background subagents) carry over; GPL-3.0 blocks in-process adoption.
 
@@ -237,7 +237,7 @@ Limitations: low-fidelity face; 1:1 P2P calls carry no Jara track; no semantic t
 ### 4.2 Track 1 (recommended near-term) — browser-native photoreal, zero server GPU
 
 ```
-Consented portrait (upload or Jeee settings)
+Consented portrait (upload in Jara settings)
       │  one-time, seconds (GPU of the avatar build worker, or user's BYO key)
       ▼
 LAM  ·  image → 3D Gaussian head  (Apache-2.0, ~one-shot, HF weights)
