@@ -31,12 +31,24 @@ class SMTPEmailProvider implements EmailProvider {
         logger.error('nodemailer not installed — falling back to dev mode')
         return { ok: false, error: 'nodemailer not installed' }
       }
+      // TLS verification is enforced by default. The old code disabled it
+      // (`rejectUnauthorized: false`), which allowed anyone on the path to the
+      // SMTP provider to present any certificate and read password-reset codes.
+      // A dev-only escape hatch exists for local self-signed servers; it is
+      // ignored (and logged) in production, matching DB_ALLOW_SQLITE_FALLBACK.
+      const wantsInvalidCerts = process.env.SMTP_ALLOW_INVALID_CERTS === 'true'
+      const allowInvalid = wantsInvalidCerts && process.env.NODE_ENV !== 'production'
+      if (wantsInvalidCerts && !allowInvalid) {
+        logger.error('SMTP_ALLOW_INVALID_CERTS is set but NODE_ENV=production — refusing to disable SMTP TLS verification')
+      } else if (allowInvalid) {
+        logger.warn('SMTP TLS certificate verification disabled (SMTP_ALLOW_INVALID_CERTS=true) — local development only')
+      }
       const transporter = nodemailer.createTransport({
         host: this.config.host,
         port: this.config.port,
         secure: this.config.secure,
         auth: this.config.user ? { user: this.config.user, pass: this.config.pass } : undefined,
-        tls: { rejectUnauthorized: false },
+        tls: { rejectUnauthorized: !allowInvalid },
       })
       const info = await transporter.sendMail({
         from: this.config.from,

@@ -288,11 +288,10 @@ test('conversation messages, attachment ownership, preferences, star/edit/delete
   const starred2 = await (await fetch(`${base}/api/messages/starred`, { headers: { cookie: cookieHeader(bob.jar) } })).json()
   assert.equal(starred2.starred.some((m) => m.id === sentMsg.id), false)
 
-  // Jara health is honest in unconfigured env.
-  const jaraHealth = await (await fetch(`${base}/api/jara/health`)).json()
-  assert.equal(jaraHealth.voice.mode, 'browser_fallback')
-  assert.equal(jaraHealth.renderer.mode, 'browser_fallback')
-  assert.equal(jaraHealth.sms.provider, 'none')
+  // JARA health exposes owner diagnostics (provider/model/SMS/renderer config):
+  // it must reject anonymous and regular-user callers.
+  assert.equal((await fetch(`${base}/api/jara/health`)).status, 401)
+  assert.equal((await fetch(`${base}/api/jara/health`, { headers: { cookie: cookieHeader(alice.jar) } })).status, 403)
 
   // Normal users are blocked from Super Admin SMS and Renderer controls.
   assert.equal((await fetch(`${base}/api/jara/sms`, { headers: { cookie: cookieHeader(alice.jar) } })).status, 403)
@@ -320,6 +319,12 @@ test('conversation messages, attachment ownership, preferences, star/edit/delete
   const rawDb = new DatabaseSync(dbFile)
   rawDb.prepare('UPDATE "User" SET "role" = ? WHERE "id" = ?').run('superadmin', alice.user.id)
   rawDb.close()
+
+  // Jara health is honest in unconfigured env — visible to Super Admin only.
+  const jaraHealth = await (await fetch(`${base}/api/jara/health`, { headers: { cookie: cookieHeader(alice.jar) } })).json()
+  assert.equal(jaraHealth.voice.mode, 'browser_fallback')
+  assert.equal(jaraHealth.renderer.mode, 'browser_fallback')
+  assert.equal(jaraHealth.sms.provider, 'none')
 
   // Enable httpSMS inbound webhook as Super Admin; reject unsigned (401) and accept valid HS256 JWT (200).
   const cfgRes = await fetch(`${base}/api/jara/sms`, {

@@ -1,7 +1,7 @@
 import type { NextAuthOptions } from "next-auth"
 import CredentialsProvider from "next-auth/providers/credentials"
 import bcrypt from "bcryptjs"
-import { randomBytes } from "crypto"
+import { createHash, randomBytes } from "crypto"
 import { db } from "@/lib/db"
 import {
   isTwoFactorLocked,
@@ -41,6 +41,7 @@ function resolveSecret(): string {
  */
 async function ensureSessionRow(userId: string, userAgent: string): Promise<string> {
   const token = randomBytes(32).toString("hex")
+  const tokenDigest = createHash("sha256").update(token, "utf8").digest("hex")
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
   await db.session.create({
     data: {
@@ -49,8 +50,8 @@ async function ensureSessionRow(userId: string, userAgent: string): Promise<stri
       // the realtime server authenticates against, the second is the legacy
       // column NextAuth-era rows were keyed by. Both are NOT NULL in the
       // canonical schema, so they must be written together.
-      token,
-      sessionToken: token,
+      token: tokenDigest,
+      sessionToken: tokenDigest,
       expiresAt,
       userAgent,
       lastActiveAt: new Date(),

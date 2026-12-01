@@ -43,7 +43,13 @@ test('one session exhausting its budget does not throttle another session', asyn
   assert.notEqual((await proxy(req('PUT', '/api/profile', { cookie: quiet }))).status, 429)
 })
 
-test('anonymous writes are bucketed by client IP, separately from sessions', async () => {
+test('anonymous writes are bucketed by client IP, separately from sessions', async (t) => {
+  const prevTrust = process.env.TRUST_PROXY
+  process.env.TRUST_PROXY = 'true'
+  t.after(() => {
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY
+    else process.env.TRUST_PROXY = prevTrust
+  })
   const ip = `203.0.113.${(++seq % 200) + 1}`
   for (let i = 0; i < WRITE_LIMIT_MAX; i++) await proxy(req('POST', '/api/auth/login', { 'x-forwarded-for': ip }))
   assert.equal((await proxy(req('POST', '/api/auth/login', { 'x-forwarded-for': ip }))).status, 429)
@@ -51,7 +57,29 @@ test('anonymous writes are bucketed by client IP, separately from sessions', asy
   assert.notEqual(withSession.status, 429, 'a session has its own bucket even from a limited IP')
 })
 
-test('the realtime callback is exempt only with the correct internal secret', async () => {
+test('X-Forwarded-For is ignored unless TRUST_PROXY=true; all anonymous callers share one bucket', (t) => {
+  const prevTrust = process.env.TRUST_PROXY
+  delete process.env.TRUST_PROXY
+  t.after(() => {
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY
+    else process.env.TRUST_PROXY = prevTrust
+  })
+  const k1 = writeLimitKey(null, '203.0.113.1', null)
+  const k2 = writeLimitKey(null, '198.51.100.77', null)
+  assert.equal(k1, k2, 'without a trusted proxy, rotated XFF values collapse into the shared untrusted bucket')
+  process.env.TRUST_PROXY = 'true'
+  assert.equal(writeLimitKey(null, '203.0.113.1', null), 'write:ip:203.0.113.1')
+  // The right-most hop is the one the trusted proxy appended; left-most is client-supplied.
+  assert.equal(writeLimitKey(null, '198.51.100.7, 203.0.113.1', null), 'write:ip:203.0.113.1')
+})
+
+test('the realtime callback is exempt only with the correct internal secret', async (t) => {
+  const prevTrust = process.env.TRUST_PROXY
+  process.env.TRUST_PROXY = 'true'
+  t.after(() => {
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY
+    else process.env.TRUST_PROXY = prevTrust
+  })
   const secret = process.env.SOCKET_INTERNAL_SECRET || process.env.NEXTAUTH_SECRET || 'friendconnect-dev-secret-change-in-production'
   const good = { 'x-internal-secret': secret, 'x-forwarded-for': `198.51.100.${(++seq % 200) + 1}` }
   for (let i = 0; i < WRITE_LIMIT_MAX + 20; i++) {
@@ -63,7 +91,13 @@ test('the realtime callback is exempt only with the correct internal secret', as
   assert.equal((await proxy(req('POST', '/api/jara/respond', wrong))).status, 429, 'a wrong secret gets no exemption')
 })
 
-test('the internal exemption applies only to the callback path', async () => {
+test('the internal exemption applies only to the callback path', async (t) => {
+  const prevTrust = process.env.TRUST_PROXY
+  process.env.TRUST_PROXY = 'true'
+  t.after(() => {
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY
+    else process.env.TRUST_PROXY = prevTrust
+  })
   const secret = process.env.SOCKET_INTERNAL_SECRET || process.env.NEXTAUTH_SECRET || 'friendconnect-dev-secret-change-in-production'
   const headers = { 'x-internal-secret': secret, 'x-forwarded-for': `192.0.2.${(++seq % 200) + 1}` }
   for (let i = 0; i < WRITE_LIMIT_MAX; i++) await proxy(req('POST', '/api/friends', headers))

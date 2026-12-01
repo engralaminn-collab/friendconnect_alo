@@ -4,6 +4,12 @@ import { errorJson, json } from '@/lib/serialize'
 import { requireSuperAdmin, writeJaraAudit, requestMeta, getLiveJaraConfig } from '@/lib/jara-admin'
 
 export async function GET() {
+  // Reveals the AI kill-switch state; keep it behind a session at minimum.
+  try {
+    await requireSuperAdmin()
+  } catch (e: any) {
+    return errorJson(e?.message === 'UNAUTHORIZED' ? 'Unauthorized' : 'Forbidden — Super Admin only', e?.status || 403)
+  }
   const cfg = await getLiveJaraConfig()
   return json({ isEnabled: cfg?.isEnabled !== false, displayName: cfg?.displayName || 'Jara AI' })
 }

@@ -35,6 +35,16 @@ export interface BackendInfo {
 
 function describe(url: string, engine: string | undefined): BackendInfo {
   const isMysql = /^(mysql|mariadb):\/\//i.test(url)
+  const isSqlite = /^file:/i.test(url)
+  if (!isMysql && !isSqlite && engine !== 'prisma') {
+    // An unsupported scheme (e.g. postgresql://, sqlserver://) must fail fast at
+    // boot with an actionable message — never be silently routed to the SQLite
+    // runtime, which cannot serve it.
+    throw new Error(
+      `DATABASE_URL scheme is not supported. Supported values start with "file:" (built-in SQLite runtime), ` +
+        `"mysql://" or "mariadb://" (Prisma, MySQL 8). Got: "${url.split(':')[0]}://…"`,
+    )
+  }
   const wantsPrisma = isMysql || engine === 'prisma'
 
   if (wantsPrisma) {

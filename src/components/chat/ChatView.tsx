@@ -664,6 +664,7 @@ export function ChatView({
           conversationTitle={title}
           callType={groupCallType}
           onClose={() => setGroupCallType(null)}
+          socket={socket}
         />
       )}
     </div>

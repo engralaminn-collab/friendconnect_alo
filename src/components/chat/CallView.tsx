@@ -8,7 +8,7 @@ import {
 } from "lucide-react"
 import type { CallType } from "@/lib/webrtc"
 import { WebRTCManager } from "@/lib/webrtc"
-import { JaraAvatar } from "@/components/jara/JaraAvatar"
+import { JaraHumanAvatar } from "@/components/jara/JaraHumanAvatar"
 
 const BG_MAP: Record<string, string> = {
   'gradient-emerald':'from-emerald-400 via-teal-500 to-cyan-600','gradient-blue':'from-blue-500 via-indigo-500 to-violet-600','gradient-purple':'from-violet-500 via-purple-600 to-fuchsia-600','futuristic':'from-slate-900 via-indigo-900 to-violet-900','alo-office':'from-slate-100 via-sky-100 to-emerald-100','outdoor':'from-sky-400 via-emerald-300 to-lime-200','studio':'from-zinc-200 via-slate-100 to-white','nature':'from-green-600 via-emerald-700 to-teal-800','city':'from-slate-700 via-zinc-800 to-slate-900','space':'from-black via-indigo-950 to-violet-950','ocean':'from-sky-600 via-blue-700 to-indigo-800','sunset':'from-orange-400 via-pink-500 to-violet-600','forest':'from-green-800 via-emerald-900 to-teal-900','minimal':'from-zinc-100 via-white to-zinc-50',
@@ -260,18 +260,13 @@ export function CallView({
       {isVideo && isJaraPeer && (
         <div className={`absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br ${bgClassFor(presentation?.appearance?.background)}`}>
           <div className="absolute inset-0 bg-black/10" />
-          <JaraAvatar
-            face={presentation?.appearance?.face || 'friendly'}
-            background={presentation?.appearance?.background || 'gradient-emerald'}
-            theme={presentation?.appearance?.theme || 'light'}
-            clothing={presentation?.appearance?.clothing || null}
+          <JaraHumanAvatar
             mood={status === 'Connected' ? 'speaking' : 'listening'}
-            size={220}
-            colors={safeColors(presentation?.appearance?.colors)}
+            size="lg"
           />
           <div className="mt-4 text-white text-lg font-semibold relative">{presentation?.identity?.displayName || call.peer.name}</div>
           <div className="text-white/80 text-xs relative">AI digital human • {presentation?.temporary ? 'Temporary' : 'Default'} profile • {clothingLabel(presentation?.appearance?.clothing)}</div>
-          <div className="text-amber-300/90 text-[11px] relative mt-1">Browser fallback renderer — real GPU avatar video track not configured</div>
+          <div className="text-amber-300/90 text-[11px] relative mt-1">In-browser 3D WebGL avatar — private 1:1 calls cannot carry it as a track (no media relay); in LiveKit group calls Jara publishes this avatar into the room</div>
         </div>
       )}
 
@@ -297,14 +292,9 @@ export function CallView({
             <div className={`absolute inset-0 bg-gradient-to-br ${bgClassFor(presentation.appearance.background)} opacity-30`} />
           )}
           {isJaraPeer ? (
-            <JaraAvatar
-              face={presentation?.appearance?.face || 'friendly'}
-              background={presentation?.appearance?.background || 'gradient-emerald'}
-              theme={presentation?.appearance?.theme || 'light'}
-              clothing={presentation?.appearance?.clothing || null}
+            <JaraHumanAvatar
               mood={status === 'Connected' ? 'speaking' : 'listening'}
-              size={180}
-              colors={safeColors(presentation?.appearance?.colors)}
+              size="md"
             />
           ) : (
             <Avatar name={call.peer.name} src={call.peer.avatarUrl} size={160} />
@@ -317,7 +307,7 @@ export function CallView({
             </div>
           )}
           {isJaraPeer && (
-            <div className="text-[11px] text-amber-300/90 relative">Renderer: browser fallback (canvas preview) — no GPU avatar video track</div>
+            <div className="text-[11px] text-amber-300/90 relative">Renderer: real-time 3D WebGL avatar on this device — local-only in 1:1 calls; an outgoing LiveKit track in LiveKit group calls</div>
           )}
           {status === "Connected" && (
             <div className="text-zinc-400 relative">

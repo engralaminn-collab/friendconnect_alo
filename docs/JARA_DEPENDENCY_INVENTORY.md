@@ -61,7 +61,7 @@ See [JARA_AI_MODELS.md](./JARA_AI_MODELS.md) for the broader ALO Labs/Jara open-
 | **mynah** | https://github.com/honwee/mynah | MIT | Simple 2D avatar | Low activity | Evaluated — too minimal |
 | **Open-ai-video-chat** | https://github.com/pinnacleadvisors/Open-ai-video-chat | MIT | Full video chat | Low activity | Evaluated — heavyweight |
 
-**Jara implementation:** Custom canvas-based avatar (JaraAvatar.tsx) inspired by talkinghead morph targets — self-hosted, free, no paid service required. Supports face/background/theme/clothing via config. Talkinghead integration is a drop-in upgrade (Three.js already available via framer-motion ecosystem). No D-ID / HeyGen / paid avatar service required.
+**Jara implementation (updated 2026-12-01):** Real-time 3D human face renderer — three.js (`three@^0.187`) + WebGL, loading `public/avatar/facecap.glb` (52 ARKit-style blendshapes; see `public/avatar/NOTICE.md`). Amplitude-driven lip sync via the deterministic, unit-tested `src/lib/jara-lipsync.ts`. Default in the call stage; SVG office avatar remains only as a labeled fallback. TalkingHead (MIT) was evaluated and NOT vendored — its runtime expectations exceed our single-mesh need; if adopted later it is a drop-in behind the same component contract. No D-ID / HeyGen / paid avatar service is used or required.
 
 ## 6. Real-time Voice/Video Infrastructure
 

@@ -12,6 +12,7 @@ import { getRendererCapability } from '@/lib/jara-renderer'
 import { assertJaraEnabled, applyJaraConfigPatch, isSuperAdmin as isSuperAdminRole, writeJaraAudit, requestMeta } from '@/lib/jara-admin'
 import { handleRouteError } from '@/lib/api-errors'
 import { isAgentSmsCommand, runSuperAdminAgentCommand } from '@/lib/engineering-agent/sms-bridge'
+import { isDeptSmsCommand, runSuperAdminDeptCommand } from '@/lib/secure-engineering/sms-commands'
 import { retrieveAuthorizedChunks } from '@/lib/rag/store'
 import { sanitizeRetrievedText } from '@/lib/rag/chunker'
 import { listUserMemories } from '@/lib/jara-memory-policy'
@@ -71,14 +72,18 @@ export async function POST(req: NextRequest) {
   } catch {}
 
   // Super Admin Coding Agent SMS/Chat command bridge (`/agent ...` or `AGENT ...`)
-  if (isAgentSmsCommand(lastUserMsg)) {
-    const outcome = await runSuperAdminAgentCommand(me, lastUserMsg, 'chat', me.id)
+  // plus the Secure Agent Department bridge (`/dept ...`) — same Super Admin gate.
+  const isDeptCmd = isDeptSmsCommand(lastUserMsg)
+  if (isDeptCmd || isAgentSmsCommand(lastUserMsg)) {
+    const outcome = isDeptCmd
+      ? await runSuperAdminDeptCommand(me, lastUserMsg, 'chat', me.id)
+      : await runSuperAdminAgentCommand(me, lastUserMsg, 'chat', me.id)
     if (!outcome.authorized) {
       await writeJaraAudit({
         action: 'attempt_blocked',
         actorId: me.id,
         actorRole: me.role,
-        detail: `Blocked non-superadmin coding agent command in Jara chat: ${String(lastUserMsg).slice(0, 200)}`,
+        detail: `Blocked non-superadmin ${isDeptCmd ? 'department' : 'coding agent'} command in Jara chat: ${String(lastUserMsg).slice(0, 200)}`,
         authorizationResult: 'denied',
         ...requestMeta(req),
       })
@@ -90,8 +95,8 @@ export async function POST(req: NextRequest) {
     } catch {}
     return json({
       response: outcome.reply,
-      kind: outcome.authorized ? 'engineering_agent' : 'denied',
-      agentTool: outcome.tool || null,
+      kind: outcome.authorized ? (isDeptCmd ? 'secure_engineering_dept' : 'engineering_agent') : 'denied',
+      agentTool: 'tool' in outcome ? (outcome.tool ?? null) : null,
       agentOk: outcome.ok,
     })
   }

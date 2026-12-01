@@ -87,11 +87,12 @@ export async function getSessionUser(): Promise<CurrentUser | null> {
 export async function createSession(userId: string, opts?: { userAgent?: string; ip?: string }): Promise<string> {
   const crypto = require("crypto")
   const token = crypto.randomBytes(32).toString("hex")
+  const tokenDigest = crypto.createHash("sha256").update(token, "utf8").digest("hex")
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) // 30 days
   await db.session.create({
     data: {
-      token,
-      sessionToken: token,
+      token: tokenDigest,
+      sessionToken: tokenDigest,
       userId,
       expiresAt,
       userAgent: opts?.userAgent || null,

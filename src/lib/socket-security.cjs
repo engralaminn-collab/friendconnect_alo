@@ -1,6 +1,7 @@
 'use strict'
 
 const { verifyWsToken } = require('./ws-token.cjs')
+const { findSessionByToken } = require('./session-token.cjs')
 
 async function findActiveSession(prisma, token, now = Date.now()) {
   if (typeof token !== 'string' || !token) return null
@@ -20,13 +21,40 @@ async function findActiveSession(prisma, token, now = Date.now()) {
     return session
   }
 
-  // Direct HttpOnly `fc_session` cookie token (64 hex chars)
-  if (!/^[a-f0-9]{64}$/i.test(token)) return null
-  const session = await prisma.session.findUnique({
-    where: { token },
-    include: { user: { include: { profile: true } } },
-  })
+  // Direct HttpOnly `fc_session` cookie token (64 hex chars). The presented
+  // credential is digested before the lookup; raw tokens are never stored.
+  const session = await findSessionByToken(prisma, token, { includeUser: true })
   if (!session || !session.user || !session.expiresAt || new Date(session.expiresAt).getTime() <= now) return null
+  return session
+}
+
+/**
+ * Lean liveness check: is the session still valid *right now*?
+ *
+ * Used for the per-packet revalidation and the periodic timer, which run far
+ * more often than handshakes. It deliberately does NOT join `user`/`profile`:
+ * a single indexed `Session` row read is all the decision needs, and the old
+ * three-table include on every inbound packet (typing, reactions, heartbeats)
+ * turned packet rate directly into database load.
+ * Failures (DB outage) return null, which callers treat as "not active".
+ */
+async function findActiveSessionLean(prisma, token, now = Date.now()) {
+  if (typeof token !== 'string' || !token) return null
+
+  if (token.startsWith('fcws.')) {
+    const verified = verifyWsToken(token, now)
+    if (!verified) return null
+    const session = await prisma.session.findUnique({
+      where: { id: verified.sessionId },
+      select: { id: true, userId: true, expiresAt: true },
+    })
+    if (!session || session.userId !== verified.userId) return null
+    if (!session.expiresAt || new Date(session.expiresAt).getTime() <= now) return null
+    return session
+  }
+
+  const session = await findSessionByToken(prisma, token, { select: { id: true, userId: true, expiresAt: true } })
+  if (!session || !session.expiresAt || new Date(session.expiresAt).getTime() <= now) return null
   return session
 }
 
@@ -40,7 +68,9 @@ function createHandshakeMiddleware(prisma) {
       const token = typeof authToken === 'string' && authToken ? authToken : cookieToken
       const session = await findActiveSession(prisma, token)
       if (!session) return next(new Error('unauthorized'))
-      socket.data.authenticatedSessionToken = session.token
+      // Bind the *presented* credential, not the stored digest, so per-packet
+      // revalidation (`isSessionActive`) re-derives the digest consistently.
+      socket.data.authenticatedSessionToken = token
       socket.data.pendingUser = session.user
       return next()
     } catch {
@@ -51,7 +81,7 @@ function createHandshakeMiddleware(prisma) {
 
 async function isSessionActive(prisma, token, now = Date.now()) {
   try {
-    return !!(await findActiveSession(prisma, token, now))
+    return !!(await findActiveSessionLean(prisma, token, now))
   } catch {
     return false
   }
@@ -389,6 +419,7 @@ async function validateReplyTarget(prisma, opts) {
 
 module.exports = {
   findActiveSession,
+  findActiveSessionLean,
   createHandshakeMiddleware,
   isSessionActive,
   isMessageParticipant,

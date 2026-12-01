@@ -613,6 +613,11 @@ export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
                 <div>AGENT SEARCH JaraOfficeAvatar — search codebase</div>
                 <div>AGENT CHECK typecheck — run allowlisted check (typecheck/lint/schema:check/test:unit/test:security)</div>
                 <div>AGENT PROPOSE src/components/jara/JaraChat.tsx | Polish Jara UI — create audited proposal</div>
+                <div className="pt-1 border-t border-violet-500/20">DEPT STATUS — department kill switch / agents / pending approvals</div>
+                <div>DEPT APPROVALS — list pending human approvals</div>
+                <div>DEPT APPROVE &lt;approvalId&gt; — record human approval (never auto-executes)</div>
+                <div>DEPT DENY &lt;approvalId&gt; — record human denial</div>
+                <div>DEPT EVIDENCE &lt;taskId&gt; — last audited evidence records for a task</div>
               </CardContent>
             </Card>
           </TabsContent>

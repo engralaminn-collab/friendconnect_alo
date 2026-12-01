@@ -1,9 +1,13 @@
-# FriendConnect production image (Next.js standalone + socket server)
+# FriendConnect production image (Next.js standalone + socket server entrypoint)
 #
-# This image runs two processes from one build: the Next.js app (`server.js`) and
-# the realtime/call server (`socket-server.js`). Next's standalone tracer does
-# not follow CommonJS files outside the app graph, so the image copies the complete
-# npm production dependency tree plus the local realtime modules.
+# This image contains ONE process: the Next.js standalone server (`server.js`).
+# The realtime server (`socket-server.js`) and the TURN relay are separate
+# services that run this same image with a different command:
+#   - Docker Compose: the `socket` service runs `node socket-server.js`, TURN is coturn
+#   - PM2:            `friendconnect-socket` runs socket-server.js (ecosystem.config.cjs)
+# Next's standalone tracer does not follow CommonJS files outside the app graph,
+# so the image copies the complete npm production dependency tree plus the local
+# realtime modules.
 FROM node:22-bookworm AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -27,13 +31,18 @@ ENV DATABASE_URL="file:./db/custom.db"
 # intentionally a fixed string so the layer stays reproducible; it is unusable as
 # a real secret because it never reaches a running container.
 ENV NEXTAUTH_SECRET="build-only-not-a-runtime-secret-000000000000"
-# The runtime uses the hand-rolled SQLite runtime by default, but `db-runtime.js`
-# also supports the Prisma path (`@prisma/client` + the MariaDB/knex adapters), and
-# the standalone build resolves `@prisma/client` at runtime for the MySQL
-# deployment. The generated client lives in `node_modules/.prisma`, which only
-# exists after this step — without it the runner stage's COPY fails and the MySQL
-# path throws "did not initialize yet".
-RUN npx prisma generate --schema prisma/schema.sqlite.prisma
+# `db-runtime.js` routes `file:` DATABASE_URLs to its hand-rolled better-sqlite3
+# runtime (no Prisma involved) and MySQL/MariaDB URLs to a native Prisma Client.
+# The image therefore generates the MYSQL variant: the sqlite client would never
+# be loaded at runtime, and shipping it instead of the mysql client made every
+# MySQL boot fail with "URL must start with the protocol `file:`" (found by the
+# compose-runtime CI job). No client is loaded for the SQLite path either way, so
+# this does not change single-container SQLite behavior. The placeholder
+# DATABASE_URL exists only to satisfy Prisma's env check — `generate` connects
+# to nothing.
+RUN DATABASE_URL="mysql://build:build@127.0.0.1:3306/build_only" npx prisma generate --schema prisma/schema.mysql.prisma
+# Deliberately NO DATABASE_URL for the build itself: with a mysql:// value the
+# lazy Prisma proxy would engage, and `npm run build` must stay DB-free.
 RUN npm run build
 
 # A separate production dependency tree for the runner. Next's standalone tracer
@@ -47,7 +56,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci --omit=dev \
-  && npx prisma generate --schema prisma/schema.sqlite.prisma
+  && DATABASE_URL="mysql://build:build@127.0.0.1:3306/build_only" npx prisma generate --schema prisma/schema.mysql.prisma
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
@@ -91,6 +100,7 @@ COPY --from=builder /app/src/lib/ws-token.cjs ./src/lib/ws-token.cjs
 COPY --from=builder /app/src/lib/file-access.cjs ./src/lib/file-access.cjs
 COPY --from=builder /app/src/lib/upload-security.cjs ./src/lib/upload-security.cjs
 COPY --from=builder /app/src/lib/session-registry.cjs ./src/lib/session-registry.cjs
+COPY --from=builder /app/src/lib/session-token.cjs ./src/lib/session-token.cjs
 COPY --from=builder /app/src/lib/call-sweep.cjs ./src/lib/call-sweep.cjs
 COPY --from=builder /app/src/lib/session-sweep.cjs ./src/lib/session-sweep.cjs
 COPY --from=builder /app/src/lib/story-sweep.cjs ./src/lib/story-sweep.cjs

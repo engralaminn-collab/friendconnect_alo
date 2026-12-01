@@ -36,6 +36,7 @@ import { JARA_ID } from '@/lib/jara'
 import { getLiveJaraConfig, writeJaraAudit } from '@/lib/jara-admin'
 import { emitRealtimeToUsers } from '@/lib/realtime-emit'
 import { rateLimit } from '@/lib/cache'
+import { runExclusive } from '@/lib/exclusive-task'
 
 export type JaraReplyReason =
   | 'not_found'
@@ -453,7 +454,15 @@ export async function replyAsJaraForMessage(sourceMessageId: string): Promise<Ja
   const pending = inFlight.get(key)
   if (pending) return pending
 
-  const task = reply(key)
+  const task = (async (): Promise<JaraReplyOutcome> => {
+    // Cross-instance single flight (multi-replica deployments): the inFlight map
+    // only dedups within this process. The distributed lock collapses concurrent
+    // triggers for the same source message across replicas; the loser folds to a
+    // 'duplicate' outcome — the same thing a re-trigger after success means.
+    const exclusive = await runExclusive(`fc:jara-respond:${key}`, 60, () => reply(key))
+    if (!exclusive.ok) return { replied: false, reason: 'duplicate' }
+    return exclusive.value
+  })()
     .catch((): JaraReplyOutcome => ({ replied: false, reason: 'provider_unavailable' }))
     .finally(() => inFlight.delete(key))
   inFlight.set(key, task)

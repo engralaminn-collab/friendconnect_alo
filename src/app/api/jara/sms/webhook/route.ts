@@ -15,6 +15,10 @@ import {
   isAllowedSuperAdminPhone,
   runSuperAdminAgentCommand,
 } from '@/lib/engineering-agent/sms-bridge'
+import {
+  isDeptSmsCommand,
+  runSuperAdminDeptCommand,
+} from '@/lib/secure-engineering/sms-commands'
 import { redactSecrets } from '@/lib/engineering-agent/policy'
 
 async function recordInboundSms(config: any, payload: {
@@ -100,7 +104,8 @@ async function recordInboundSms(config: any, payload: {
     // Super Admin SMS -> Coding Agent support bridge (fail-closed: requires BOTH
     // verified webhook signature above AND explicit JARA_SUPER_ADMIN_SMS_NUMBERS allowlist).
     let agentHandled = false
-    if (!isOptOut && isAgentSmsCommand(payload.text)) {
+    const isDeptCmd = isDeptSmsCommand(payload.text)
+    if (!isOptOut && (isDeptCmd || isAgentSmsCommand(payload.text))) {
       if (isAllowedSuperAdminPhone(payload.from)) {
         const superAdmin = await db.user
           .findFirst({
@@ -109,7 +114,9 @@ async function recordInboundSms(config: any, payload: {
           })
           .catch(() => null)
         if (superAdmin) {
-          const outcome = await runSuperAdminAgentCommand(superAdmin, payload.text, 'sms_webhook', payload.from)
+          const outcome = isDeptCmd
+            ? await runSuperAdminDeptCommand(superAdmin, payload.text, 'sms_webhook', payload.from)
+            : await runSuperAdminAgentCommand(superAdmin, payload.text, 'sms_webhook', payload.from)
           agentHandled = true
           const replyBody = redactSecrets(outcome.reply).slice(0, 1500)
           const provider = normalizeSmsProvider(config.provider)
@@ -141,7 +148,7 @@ async function recordInboundSms(config: any, payload: {
               requiresApproval: false,
               consentChecked: true,
               createdBy: superAdmin.id,
-              metadata: JSON.stringify({ codingAgentReply: true, tool: outcome.tool || null, ok: outcome.ok }),
+              metadata: JSON.stringify({ codingAgentReply: true, deptReply: isDeptCmd, tool: ('tool' in outcome ? outcome.tool : null) || null, ok: outcome.ok }),
             },
           }).catch(() => {})
         } else {

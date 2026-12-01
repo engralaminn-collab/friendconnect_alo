@@ -347,13 +347,16 @@ class ResilientCache implements CacheProvider {
   }
 
   async releaseLock(key: string, token: string): Promise<boolean> {
-    await this.local.releaseLock(key, token)
-    if (!this.primary) return true
-    return this.attempt(
+    if (!this.primary) return this.local.releaseLock(key, token)
+    // Best-effort local bookkeeping as well: a lock may have been taken via the
+    // local fallback while Redis was down and Redis may be back by release time.
+    const localReleased = await this.local.releaseLock(key, token)
+    const remote = await this.attempt(
       'releaseLock',
       (cache) => cache.releaseLock(key, token),
       async () => false,
     )
+    return remote || localReleased
   }
 
   isRedisHealthy(): boolean {

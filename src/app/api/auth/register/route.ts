@@ -4,6 +4,7 @@ import { z } from "zod"
 import { db } from "@/lib/db"
 import { clientIp, validatePassword } from "@/lib/auth"
 import { rateLimit } from "@/lib/cache"
+import { scopedIpLimit } from "@/lib/ip-rate-budget"
 
 const RegisterSchema = z.object({
   name: z.string().trim().min(2).max(60),
@@ -17,7 +18,10 @@ const RESERVED_USERNAMES = new Set(["jara", "jara-ai", "jara_ai", "admin", "syst
 export async function POST(req: Request) {
   try {
     const ip = clientIp(req) || "unknown"
-    const rl = await rateLimit(`register:ip:${ip}`, 30, 900)
+    // Untrusted-proxy mode shares one ceiling across all clients; raise it so it
+    // cannot be used to lock out every registration (abuse ceiling, not per-user limit).
+    const budget = scopedIpLimit(ip, 30, 900)
+    const rl = await rateLimit(`register:ip:${budget.bucket}`, budget.limit, budget.windowSeconds)
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Too many registration attempts. Please try again later." },

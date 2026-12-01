@@ -6,10 +6,16 @@ on:
     branches:
       - main
       - master
+      # Temporary: lets CI run on this PR-candidate branch without opening a PR.
+      # Remove when the branch is merged (main triggers CI anyway).
+      - arena/ab5255d9-friendconnect-alo
   pull_request:
     branches:
       - main
       - master
+  # Manual trigger so the full suite (including Playwright E2E and the Docker
+  # jobs) can run on a branch without opening a pull request.
+  workflow_dispatch:
 
 concurrency:
   group: friendconnect-ci-${{ github.workflow }}-${{ github.ref }}
@@ -484,6 +490,129 @@ jobs:
         run: docker rm -f fc-ci-coturn fc-ci-livekit >/dev/null 2>&1 || true
 
   # ---------------------------------------------------------------------------
+  # LiveKit media end-to-end: Jara as a real publishing AI participant.
+  #
+  # Boots the production build (throwaway SQLite) plus a REAL LiveKit SFU, then
+  # runs tests/e2e/05-livekit-media.spec.ts: two human accounts in one group
+  # conversation (Alice + Bob + Jara as an authorized member), Alice brings
+  # Jara into the call, Bob receives Jara's published avatar video tile labeled
+  # "Jara · AI Assistant". Single-host CI with Chromium fake media — this is
+  # NOT a substitute for two-device, separate-network verification, and the
+  # spec never claims to be. Media path: canvas.captureStream -> WebRTC track
+  # -> SFU -> remote <video>.
+  # ---------------------------------------------------------------------------
+  livekit-media-e2e:
+    name: LiveKit media end-to-end (Jara AI participant)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    needs: quality
+
+    env:
+      NODE_VERSION: "22.23.4"
+      NPM_VERSION: "10.9.9"
+      DATABASE_URL: "file:./prisma/ci.db"
+      NEXTAUTH_SECRET: "ci-only-throwaway-secret-not-for-any-production-use-000"
+      APP_PORT: "3013"
+      PORT: "3013"
+      APP_URL: "http://127.0.0.1:3013"
+      NEXTAUTH_URL: "http://127.0.0.1:3013"
+      APP_ORIGIN: "http://127.0.0.1:3013"
+      E2E_LIVEKIT_URL: "ws://127.0.0.1:7880"
+      E2E_LIVEKIT_API_KEY: "devkey"
+      E2E_LIVEKIT_API_SECRET: "ci_livekit_secret_0123456789abcdef0123456789abcdef"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Set deployment-matched npm version
+        run: npm install --global npm@${NPM_VERSION}
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Generate SQLite Prisma Client
+        run: npx prisma generate --schema prisma/schema.sqlite.prisma
+
+      - name: Production build
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Start LiveKit SFU (with bounded UDP range)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/fc-livekit.yaml <<'YAML'
+          port: 7880
+          rtc:
+            tcp_port: 7881
+            port_range_start: 50000
+            port_range_end: 50100
+            use_external_ip: false
+          keys:
+            devkey: ci_livekit_secret_0123456789abcdef0123456789abcdef
+          YAML
+          docker run -d --name fc-ci-livekit \
+            -p 7880:7880 -p 7881:7881 -p 50000-50100:50000-50100/udp \
+            -v /tmp/fc-livekit.yaml:/etc/livekit.yaml:ro \
+            livekit/livekit-server:latest --config /etc/livekit.yaml
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:7880/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker ps --filter name=fc-ci-livekit
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: LiveKit media end-to-end tests
+        id: livekitmedia
+        # Same pattern as the quality job's e2e steps: report, then fail loudly.
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          npx playwright test tests/e2e/05-livekit-media.spec.ts 2>&1 | tee livekit-media-run.log
+
+      - name: Report live-media failures as annotations
+        if: steps.livekitmedia.outcome == 'failure'
+        shell: bash
+        run: node scripts/report-e2e-failures.mjs test-results/report.json livekit-media-run.log || true
+
+      - name: Fail the job if live-media tests failed
+        if: steps.livekitmedia.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "LiveKit media end-to-end failed; see the annotations above and the uploaded report."
+          docker logs fc-ci-livekit 2>&1 | tail -60 || true
+          exit 1
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: livekit-media-e2e-report
+          path: |
+            playwright-report/
+            test-results/
+            livekit-media-run.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Cleanup LiveKit container
+        if: always()
+        shell: bash
+        run: docker rm -f fc-ci-livekit >/dev/null 2>&1 || true
+
+  # ---------------------------------------------------------------------------
   # Real Redis 7 multi-instance reliability verification.
   #
   # Spawns two independent Node processes against one live Redis 7 server to
@@ -541,3 +670,50 @@ jobs:
         shell: bash
         run: exit 1
 
+  # ---------------------------------------------------------------------------
+  # Full production-shaped compose topology: mysql 8.4 (healthcheck) + redis 7 +
+  # app (Next.js) + socket (Socket.IO), built from the repository Dockerfile.
+  # Verifies MySQL readiness gating, migrations on the empty database, anonymous
+  # vs authenticated health, socket health, a real registration + login, restart
+  # persistence in MySQL, and a clean `compose down -v` teardown.
+  # ---------------------------------------------------------------------------
+  compose-runtime:
+    name: Docker Compose topology (MySQL + Redis + app + socket)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    needs: quality
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.4"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Build and verify the Compose topology
+        id: composeverify
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/compose-verify.sh 2>&1 | tee compose-verify.log
+
+      - name: Report Compose verification failures as annotations
+        if: steps.composeverify.outcome == 'failure'
+        shell: bash
+        run: node scripts/report-verification-failures.mjs compose-verify.log "Docker Compose runtime"
+
+      - name: Fail the job if Compose verification failed
+        if: steps.composeverify.outcome == 'failure'
+        shell: bash
+        run: |
+          docker compose ps || true
+          docker compose logs --tail=80 || true
+          exit 1

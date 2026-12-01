@@ -60,6 +60,11 @@ const eslintConfig = [
       "scripts/**/*.cjs",
       "scripts/**/*.js",
       "tests/**/*.cjs",
+      // Archived reference implementations and agent transcripts are documentation,
+      // not application code — minified vendor JS there is not ours to fix.
+      "docs/archive/**",
+      // Third-party Basis Universal transcoder copied verbatim from three — not ours to lint.
+      "public/avatar/basis_transcoder.js",
     ],
   },
 ];

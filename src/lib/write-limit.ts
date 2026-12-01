@@ -25,7 +25,15 @@ const MAX_TRACKED_IPS = 4096
 const ipCookieTracker = new Map<string, { expiresAt: number; digests: Set<string> }>()
 
 function extractIp(forwardedFor: string | null, realIp: string | null): string {
-  return (forwardedFor || '').split(',')[0].trim() || (realIp || '').trim() || 'unknown'
+  // X-Forwarded-For is only trustworthy when a trusted reverse proxy is in
+  // front (TRUST_PROXY=true) and overwrites/appends it. The right-most hop is
+  // the one the trusted proxy appended; anything to its left is client-supplied
+  // and can be rotated to escape rate limits. Without a trusted proxy all
+  // anonymous callers share one bucket — fail closed, matching clientIp().
+  if (process.env.TRUST_PROXY !== 'true') return 'untrusted'
+  const hops = (forwardedFor || '').split(',').map((part) => part.trim()).filter(Boolean)
+  if (hops.length > 0) return hops[hops.length - 1]
+  return (realIp || '').trim() || 'unknown'
 }
 
 function recordSessionDigestForIp(ip: string, digest: string, now = Date.now()): boolean {

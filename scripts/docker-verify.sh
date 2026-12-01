@@ -35,6 +35,9 @@ VOLUME="fc-verify-data"
 
 # A throwaway secret: this stack never leaves the runner and touches no real data.
 SECRET="ci-docker-verify-secret-not-a-production-value-0123456789"
+# Throwaway metrics credential for this verify run; the ops detail endpoints
+# require it (or an admin session) since anonymous access was removed.
+METRICS_TOKEN="ci-docker-verify-metrics-token-0123456789abcdef"
 
 failures=0
 pass() { echo "PASS: $*"; }
@@ -164,6 +167,7 @@ docker run -d --name "$APP_CONTAINER" \
   -e APP_ORIGIN="http://127.0.0.1:${APP_PORT}" \
   -e SOCKET_INTERNAL_URL="http://${SOCKET_CONTAINER}:3003" \
   -e UPLOAD_DIR=/data/upload \
+  -e METRICS_TOKEN="$METRICS_TOKEN" \
   -v "$VOLUME:/data" \
   "$IMAGE" node server.js >/dev/null
 
@@ -184,7 +188,7 @@ else
   docker logs "$APP_CONTAINER" 2>&1 | tail -60
 fi
 
-HEALTH_JSON="$(curl -sS "http://127.0.0.1:${APP_PORT}/api/health" 2>/dev/null || echo '{}')"
+HEALTH_JSON="$(curl -sS -H "Authorization: Bearer ${METRICS_TOKEN}" "http://127.0.0.1:${APP_PORT}/api/health" 2>/dev/null || echo '{}')"
 echo "  /api/health -> $HEALTH_JSON"
 
 # The database check is the one that proves SQLite works inside the container with
@@ -248,7 +252,12 @@ if [ -z "$(docker ps -q --filter "name=^/${APP_CONTAINER}$")" ]; then
 else
   fail "application container did not stop"
 fi
-docker stop --timeout 15 "$SOCKET_CONTAINER" >/dev/null 2>&1
+docker stop --timeout 15 "$SOCKET_CONTAINER" >/dev/null 2>&1 || echo "WARN: docker stop $SOCKET_CONTAINER returned non-zero (see container logs)"
+# Tolerate daemon lag: poll briefly instead of a single ps snapshot.
+for _ in $(seq 1 10); do
+  [ -z "$(docker ps -q --filter "name=^/${SOCKET_CONTAINER}$")" ] && break
+  sleep 1
+done
 if [ -z "$(docker ps -q --filter "name=^/${SOCKET_CONTAINER}$")" ]; then
   pass "realtime container stops cleanly on SIGTERM"
 else

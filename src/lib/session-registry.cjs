@@ -1,9 +1,11 @@
 'use strict'
 
+const { findSessionByToken } = require('./session-token.cjs')
+
 async function findCurrentSession(prisma, { userId = null, token = null, issuedAt = null, cookieToken = null } = {}, now = Date.now()) {
   let session = null
   if (typeof token === 'string' && token) {
-    session = await prisma.session.findUnique({ where: { token } })
+    session = await findSessionByToken(prisma, token)
     if (session && userId && session.userId !== userId) return null
   } else if (userId && Number.isFinite(Number(issuedAt)) && Number(issuedAt) > 0) {
     const issued = new Date(Number(issuedAt) * 1000)
@@ -20,7 +22,7 @@ async function findCurrentSession(prisma, { userId = null, token = null, issuedA
     if (matches.length === 1) session = matches[0]
   }
   if (!session && typeof cookieToken === 'string' && cookieToken) {
-    session = await prisma.session.findUnique({ where: { token: cookieToken } })
+    session = await findSessionByToken(prisma, cookieToken)
     if (session && userId && session.userId !== userId) return null
   }
   if (!session || !session.userId || !session.token || new Date(session.expiresAt).getTime() <= now) return null
