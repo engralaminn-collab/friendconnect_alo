@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 import { JaraAvatar } from "./JaraAvatar"
 import { JaraOfficeAvatar } from "./JaraOfficeAvatar"
+import { JaraHumanAvatar } from "./JaraHumanAvatar"
 import { toast } from "sonner"
 
 type CallState = "idle" | "requesting" | "active" | "reconnecting" | "ended" | "error"
@@ -63,6 +64,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   const [framing, setFraming] = useState<"full-body" | "upper-body">("full-body")
   const [jaraMood, setJaraMood] = useState<JaraMood>("idle")
   const [speakingLevel, setSpeakingLevel] = useState(0)
+  const [humanRendererStatus, setHumanRendererStatus] = useState<"loading" | "3d" | "fallback">("loading")
   const [transcript, setTranscript] = useState("")
   const [streamingReply, setStreamingReply] = useState("")
   const [interim, setInterim] = useState("")
@@ -787,7 +789,11 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   if (state === "idle") {
     return (
       <div className="flex flex-col items-center justify-center py-6 px-6 gap-4 text-center h-full overflow-auto">
-        <JaraOfficeAvatar mood="idle" framing="full-body" size="sm" />
+        {humanRendererStatus === "fallback" ? (
+          <JaraOfficeAvatar mood="idle" framing="full-body" size="sm" />
+        ) : (
+          <JaraHumanAvatar mood="idle" size="sm" onRendererStatus={setHumanRendererStatus} />
+        )}
         <div className="max-w-lg space-y-2">
           <div className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-medium">
             Jara · Clearly Disclosed AI Assistant (Separate from Human WebRTC Calls)
@@ -939,6 +945,9 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
               LiveKit SFU
             </span>
           )}
+          <span className="px-2 py-0.5 rounded-full bg-white/10">
+            Avatar: {humanRendererStatus === "3d" ? "3D Human (WebGL)" : humanRendererStatus === "loading" ? "3D loading…" : "SVG fallback"}
+          </span>
         </div>
         {lastTurnMetrics && (
           <span className="text-slate-400">
@@ -981,16 +990,27 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
                   }
                 })()}
               />
+            ) : humanRendererStatus === "fallback" ? (
+              <div className="flex flex-col items-center gap-1">
+                <JaraOfficeAvatar
+                  mood={jaraMood}
+                  speakingLevel={speakingLevel}
+                  lowResource={lowResourceAvatar}
+                  transcriptionOn={transcriptionConsent && !muted}
+                  recordingOn={recordingTurn}
+                  visionOn={cameraOn && visionConsent && visionPermitted}
+                  framing={framing}
+                  size={cameraOn ? "md" : "lg"}
+                />
+                <span className="text-[10px] text-amber-300/90">SVG office avatar — 3D human renderer unavailable on this device</span>
+              </div>
             ) : (
-              <JaraOfficeAvatar
+              <JaraHumanAvatar
                 mood={jaraMood}
                 speakingLevel={speakingLevel}
-                lowResource={lowResourceAvatar}
-                transcriptionOn={transcriptionConsent && !muted}
-                recordingOn={recordingTurn}
-                visionOn={cameraOn && visionConsent && visionPermitted}
-                framing={framing}
                 size={cameraOn ? "md" : "lg"}
+                lowResource={lowResourceAvatar}
+                onRendererStatus={setHumanRendererStatus}
               />
             )}
             <div className="flex items-center gap-2">

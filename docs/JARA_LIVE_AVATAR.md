@@ -1,13 +1,16 @@
 # Jara live avatar — status
 
-Status as of 2026-11-28 (branch `arena/2b2a87d0-friendconnect-alo`, `b6248b6`).
+Status as of 2026-12-01 (branch `arena/ab5255d9-friendconnect-alo`).
 
 | Item | Status |
 |---|---|
-| Existing Canvas 2D avatar in the Jara UI | Implemented. It is a UI animation, not a video track. |
-| Existing avatar-render job dispatch (`/api/jara/renderer/render`, `src/lib/jara-renderer.ts`) | Dispatch exists with modes selected by environment: a GPU worker (`JARA_GPU_WORKER_URL`) and a `livekit_avatar` mode (`JARA_LIVEKIT_AVATAR_URL`). **Neither worker was available or verified**, and no test exercises the render route. |
-| Full-body, office-style, live, speech-synchronised avatar | **Not implemented.** |
-| Capacity and latency assessment (GPU, VRAM, real-time factor) | **Not performed.** No GPU worker was available in this sandbox. |
-| Licence review of candidate pipelines (LiveKit Agents examples, Tavus, Anam, D-ID, LemonSlice, InfiniteTalk, MultiTalk) | Not performed at source level. Do not treat any candidate as approved. |
+| In-browser real-time 3D human avatar (default in Jara voice/video call stage and WebRTC call view) | **Implemented.** `src/components/jara/JaraHumanAvatar.tsx` renders `public/avatar/facecap.glb` (photoscanned human head, 52 ARKit-style blendshapes, KTX2 skin via `basis_transcoder`) with `three`/WebGL. Animates per frame: amplitude-driven pseudo-phoneme lip sync (pure, deterministic module `src/lib/jara-lipsync.ts`, unit-tested), natural-cadence blinks, breathing sway, mood-aware brow/eye expressions. Always shows a "Jara · AI Assistant" disclosure badge. Honors `prefers-reduced-motion` and `lowResource` (static frame). |
+| Renderer failure behavior | Fallback is **explicit and labeled** ("SVG office avatar — 3D human renderer unavailable on this device"); the SVG office avatar is still implemented (`JaraOfficeAvatar.tsx`) and `JaraAvatar.tsx` remains for the `classic` avatar style and config previews. No silent substitution; `onRendererStatus` reports `loading`/`3d`/`fallback` and the call UI shows an "Avatar:" chip. |
+| Avatar as outgoing WebRTC video track | **Not implemented.** Jara's avatar renders only on the local device screen; the WebRTC peer connection does not carry it to the other party. No GPU render worker (`JARA_GPU_WORKER_URL`) or `livekit_avatar` worker (`JARA_LIVEKIT_AVATAR_URL`) was available or verified in this environment. `/api/jara/renderer/*` dispatch code exists with env-selected modes; neither path has been exercised. |
+| Capacity/latency assessment (GPU, VRAM, real-time factor) | **Not performed.** No GPU in this sandbox. The browser renderer is lightweight (single head mesh, ~325 KB GLB) but unmeasured on low-end phones. |
+| Real human-like vs. placeholder | The 3D path is a real-time WebGL renderer of a real human-face scan — not an SVG, not a canvas drawing, not a pre-rendered video. The SVG office avatar remains as an explicit fallback and is labeled as such; it is **not** reported as the 3D renderer. |
+| Playwright/browser verification of the render | **BLOCKED_EXTERNAL** — browser CDN unreachable from this sandbox; CI runs Playwright. HTTP-level verification done: standalone server served `/avatar/facecap.glb` (HTTP 200, `model/gltf-binary`, 332808 bytes), `/avatar/basis_transcoder.wasm` (HTTP 200, `application/wasm`), and the production bundle contains the renderer chunk. WebGL pixel output was not machine-verified here. |
+| Asset licensing | See `public/avatar/NOTICE.md` (facecap asset from the three.js example set, MIT-licensed repository; Basis Universal transcoder, Apache-2.0). Deployments may substitute their own ARKit-blendshape-compatible human GLB via `NEXT_PUBLIC_JARA_AVATAR_GLB_URL`. |
+| Barge-in / interruption | Voice pipeline implements barge-in (`interrupted` mood + recognition restart); the 3D renderer closes the mouth on interrupt (`mouthFrown`, damped jaw). End-to-end audio barge-in latency unmeasured here. |
 
-Not verified: a live full-body avatar on a call. A generated demo video is not a live call test.
+Not verified end-to-end: two humans seeing Jara's real-time 3D avatar inside an actual WebRTC call on real devices. That requires devices + network; marked BLOCKED_EXTERNAL until a live call test is run.

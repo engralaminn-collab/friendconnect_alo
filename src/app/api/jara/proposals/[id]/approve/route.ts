@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { typedDb } from '@/lib/db-typed'
+import { isOwner, isJaraSystemActor } from '@/lib/jara-admin'
 import { createHash } from 'crypto'
 
 // POST /api/jara/proposals/[id]/approve — approve & apply a proposal
@@ -42,8 +43,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // === Security checks ===
 
-  // 1. Only Super Admin can approve
-  if (me.role !== 'admin' && me.role !== 'superadmin') {
+  // 1. Only Super Admin (owner/superadmin/admin or configured owner account) can approve.
+  //    Use the shared isOwner() so the Owner account id from JARA_OWNER_ACCOUNT_ID is
+  //    honoured here too, and Jara system actors are rejected before any other check.
+  if (isJaraSystemActor(me as any) || !isOwner(me as any)) {
     await typedDb.jaraAuditLog.create({
       data: { proposalId: id, action: 'attempt_blocked', actorId: me.id, actorRole: me.role, detail: `Blocked: non-admin ${me.id} attempted to approve v${proposal.version}`, ip, userAgent: ua },
     })
