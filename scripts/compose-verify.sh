@@ -129,9 +129,13 @@ fi
 
 echo
 echo "=== 4. Apply the real migration history to the empty MySQL database ==="
-export DATABASE_URL="mysql://friendconnect:fc-verify-mysql-pass-0123456789@127.0.0.1:3306/friendconnect"
-export NEXTAUTH_SECRET="fc-verify-nextauth-secret-0123456789abcdef0123456789abcdef"
-if npx prisma migrate deploy --schema prisma/schema.mysql.prisma >/tmp/compose-migrate.log 2>&1; then
+# NB: per-command env, NOT `export`. Compose gives the shell environment
+# precedence over the .env file in ${DATABASE_URL:?} interpolation, so exporting
+# the loopback URL here would silently leak 127.0.0.1:3306 into the app container,
+# which then cannot reach MySQL (real failure observed in CI run 46586176174:
+# "Can't reach database server at `127.0.0.1:3306`").
+if env DATABASE_URL="mysql://friendconnect:fc-verify-mysql-pass-0123456789@127.0.0.1:3306/friendconnect" NEXTAUTH_SECRET="fc-verify-nextauth-secret-0123456789abcdef0123456789abcdef" \
+  npx prisma migrate deploy --schema prisma/schema.mysql.prisma >/tmp/compose-migrate.log 2>&1; then
   pass "prisma migrate deploy applied the migration history to MySQL"
 else
   fail "prisma migrate deploy failed; see tail"
