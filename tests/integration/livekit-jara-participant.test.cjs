@@ -168,8 +168,9 @@ test('jara-participant token endpoint enforces auth, membership and Jara partici
     headers: { 'content-type': 'application/json', cookie: cookieHeader(alice.jar) },
     body: JSON.stringify({ type: 'direct', memberIds: [bob.user.id] }),
   })
-  assert.ok([200, 201].includes(convRes.status), await convRes.text())
-  const conv = (await convRes.json()).conversation
+  const convText = await convRes.text()
+  assert.ok([200, 201].includes(convRes.status), convText)
+  const conv = JSON.parse(convText).conversation
   assert.ok(conv?.id, 'conversation id expected')
 
   // 2) Non-member -> 403
