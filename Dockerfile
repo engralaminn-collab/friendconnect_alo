@@ -31,13 +31,18 @@ ENV DATABASE_URL="file:./db/custom.db"
 # intentionally a fixed string so the layer stays reproducible; it is unusable as
 # a real secret because it never reaches a running container.
 ENV NEXTAUTH_SECRET="build-only-not-a-runtime-secret-000000000000"
-# The runtime uses the hand-rolled SQLite runtime by default, but `db-runtime.js`
-# also supports the Prisma path (`@prisma/client` + the MariaDB/knex adapters), and
-# the standalone build resolves `@prisma/client` at runtime for the MySQL
-# deployment. The generated client lives in `node_modules/.prisma`, which only
-# exists after this step — without it the runner stage's COPY fails and the MySQL
-# path throws "did not initialize yet".
-RUN npx prisma generate --schema prisma/schema.sqlite.prisma
+# `db-runtime.js` routes `file:` DATABASE_URLs to its hand-rolled better-sqlite3
+# runtime (no Prisma involved) and MySQL/MariaDB URLs to a native Prisma Client.
+# The image therefore generates the MYSQL variant: the sqlite client would never
+# be loaded at runtime, and shipping it instead of the mysql client made every
+# MySQL boot fail with "URL must start with the protocol `file:`" (found by the
+# compose-runtime CI job). No client is loaded for the SQLite path either way, so
+# this does not change single-container SQLite behavior. The placeholder
+# DATABASE_URL exists only to satisfy Prisma's env check — `generate` connects
+# to nothing.
+RUN DATABASE_URL="mysql://build:build@127.0.0.1:3306/build_only" npx prisma generate --schema prisma/schema.mysql.prisma
+# Deliberately NO DATABASE_URL for the build itself: with a mysql:// value the
+# lazy Prisma proxy would engage, and `npm run build` must stay DB-free.
 RUN npm run build
 
 # A separate production dependency tree for the runner. Next's standalone tracer
@@ -51,7 +56,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci --omit=dev \
-  && npx prisma generate --schema prisma/schema.sqlite.prisma
+  && DATABASE_URL="mysql://build:build@127.0.0.1:3306/build_only" npx prisma generate --schema prisma/schema.mysql.prisma
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
