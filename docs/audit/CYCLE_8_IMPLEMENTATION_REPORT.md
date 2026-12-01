@@ -44,6 +44,10 @@ Findings: private calls use raw WebRTC signaling; calls **to JARA** are already 
 - Registry env seed (`SECDEPT_AGENTS_JSON`): registrations survive restarts without a schema change; invalid entries skipped loudly; raw keys still rejected. (Full Prisma-backed durability remains a Phase-2 item requiring approved schema change.)
 - Real captured evidence committed at `docs/audit/evidence/`.
 
+## 1b. CI status of this branch (`f26dd29`, 2026-12-02) — reported precisely
+- **Push run 46667043077: SUCCESS — all 7 jobs green** (Install/Lint/Typecheck/Build, MySQL 8, LiveKit media e2e, Docker build, Coturn, Redis 7, Compose topology).
+- **PR run 46667056876: FAILURE** — `Install, Prisma, Lint, Typecheck and Build` stopped at the “Verify standalone build output” step (`.github:187`, exit 1) while the sibling push run on the SAME commit passed that step; all other jobs were skipped by fan-out. Local clean-room reproduction (`rm -rf .next` + the exact CI build env) produces `.next/standalone/server.js` and `.next/standalone/.next` successfully (exit 0), so this is NOT reproducible from the commit. `gh run rerun 46667056876 --failed` was refused by GitHub with the same “workflow file may be broken” message seen for the earlier sibling flake. This remains an unexplained, non-deterministic runner-side failure — visible, unmerged, and to be confirmed on the next push. It is not claimed as green.
+
 ## 2. What is real vs what is still environment-dependent
 Real at code level: VAD/EOT/barge-in, capture pipeline, voice-turn endpoint, chunked TTS playback, emotion faces, gaze, kill-switch polling, single-publisher lease, audit trail, preview/rollback tooling.
 External dependencies (NOT constructed here, NOT faked):
