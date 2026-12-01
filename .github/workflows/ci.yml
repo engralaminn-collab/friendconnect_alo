@@ -10,6 +10,9 @@ on:
     branches:
       - main
       - master
+  # Manual trigger so the full suite (including Playwright E2E and the Docker
+  # jobs) can run on a branch without opening a pull request.
+  workflow_dispatch:
 
 concurrency:
   group: friendconnect-ci-${{ github.workflow }}-${{ github.ref }}
@@ -541,3 +544,50 @@ jobs:
         shell: bash
         run: exit 1
 
+  # ---------------------------------------------------------------------------
+  # Full production-shaped compose topology: mysql 8.4 (healthcheck) + redis 7 +
+  # app (Next.js) + socket (Socket.IO), built from the repository Dockerfile.
+  # Verifies MySQL readiness gating, migrations on the empty database, anonymous
+  # vs authenticated health, socket health, a real registration + login, restart
+  # persistence in MySQL, and a clean `compose down -v` teardown.
+  # ---------------------------------------------------------------------------
+  compose-runtime:
+    name: Docker Compose topology (MySQL + Redis + app + socket)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    needs: quality
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.4"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Build and verify the Compose topology
+        id: composeverify
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/compose-verify.sh 2>&1 | tee compose-verify.log
+
+      - name: Report Compose verification failures as annotations
+        if: steps.composeverify.outcome == 'failure'
+        shell: bash
+        run: node scripts/report-verification-failures.mjs compose-verify.log "Docker Compose runtime"
+
+      - name: Fail the job if Compose verification failed
+        if: steps.composeverify.outcome == 'failure'
+        shell: bash
+        run: |
+          docker compose ps || true
+          docker compose logs --tail=80 || true
+          exit 1
