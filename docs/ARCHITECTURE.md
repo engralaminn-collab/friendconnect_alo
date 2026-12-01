@@ -265,3 +265,17 @@ Operational procedures — backups, migration, rollback, health checks — are i
 [`DEPLOYMENT_AND_RECOVERY.md`](DEPLOYMENT_AND_RECOVERY.md) and
 [`DEPLOY_LEARN_ALOEDUCATION.md`](DEPLOY_LEARN_ALOEDUCATION.md). Test strategy and
 what each suite proves is in [`TESTING.md`](TESTING.md).
+
+### Jara realtime internal callback
+
+After a socket message to Jara is stored, the Socket.IO server makes a
+best-effort request to the Next.js `/api/jara/respond` endpoint at
+`APP_INTERNAL_URL`. Both that endpoint and Socket.IO's `/internal/emit` use
+`x-internal-secret`. The processes resolve the value in this order:
+`SOCKET_INTERNAL_SECRET`, `NEXTAUTH_SECRET`, then (outside production only) the
+built-in development value. Deployments must supply matching effective values
+to every Next.js and Socket.IO replica. In production there is no fallback;
+missing or mismatched credentials are rejected, and failed callbacks are not
+proof that the original message failed to persist. `dev:all` passes its parent
+environment to the spawned processes; service-specific overrides must remain
+consistent.

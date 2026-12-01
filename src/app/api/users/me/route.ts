@@ -4,22 +4,12 @@ import { getSessionUser } from '@/lib/session'
 import { ensureProfile, errorJson, json } from '@/lib/serialize'
 import { handleRouteError } from '@/lib/api-errors'
 import { extractInternalFileUrl, revokeProfilePublicGrants } from '@/lib/file-access'
+import { isAllowedNewAvatarUrl } from '@/lib/url-safety'
 
 const RESERVED_USERNAMES = new Set(['jara', 'jara_ai', 'system', 'admin', 'support'])
 const ALLOWED_VISIBILITY = new Set(['PUBLIC', 'FRIENDS', 'PRIVATE'])
 const ALLOWED_PERMISSIONS = new Set(['EVERYONE', 'PUBLIC', 'FRIENDS', 'NOBODY'])
 const USERNAME_RE = /^[a-z0-9_]{3,32}$/
-
-function isSafePhotoUrl(val: string | null): boolean {
-  if (val === null || val === '') return true
-  if (val.startsWith('/api/files/')) return extractInternalFileUrl(val) !== null
-  try {
-    const u = new URL(val)
-    return u.protocol === 'https:' || u.protocol === 'http:'
-  } catch {
-    return false
-  }
-}
 
 export async function PUT(req: NextRequest) {
   try {
@@ -52,7 +42,7 @@ export async function PUT(req: NextRequest) {
 
     if (body.photoUrl !== undefined) {
       const photoUrl = body.photoUrl === null || body.photoUrl === '' ? null : String(body.photoUrl).trim()
-      if (photoUrl !== null && (photoUrl.length > 500 || !isSafePhotoUrl(photoUrl))) {
+      if (photoUrl !== null && photoUrl !== existingProfile?.photoUrl && photoUrl !== me.avatarUrl && !(await isAllowedNewAvatarUrl(photoUrl))) {
         return errorJson('Invalid photoUrl', 400)
       }
       if (photoUrl && photoUrl.startsWith('/api/files/')) {

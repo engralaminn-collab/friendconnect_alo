@@ -1116,28 +1116,37 @@ async function acquireJobLease(leaseKey, ttlSeconds) {
   try {
     const res = await rateRedis.set(leaseKey, INSTANCE_ID, 'EX', ttlSeconds, 'NX')
     return res === 'OK'
-  } catch {
-    // Graceful degradation on transient Redis error unless fail-closed is configured
-    return process.env.REDIS_OUTAGE_POLICY !== 'fail-closed'
+  } catch (error) {
+    // With fail-open, multiple replicas may sweep concurrently; database claims
+    // still protect individual rows, but the lease itself provides no exclusion.
+    const failOpen = process.env.REDIS_OUTAGE_POLICY !== 'fail-closed'
+    console.warn('[jobs] Redis lease error; ' + (failOpen ? 'continuing without lease' : 'skipping sweep'), error.message)
+    return failOpen
   }
 }
 
 async function runJobs() {
   // Multi-instance lease prevents duplicate reminder/story/call sweeps across replicas
   const hasLease = await acquireJobLease('fc:socket:jobs-lease', 25)
-  if (!hasLease) return
+  if (!hasLease) {
+    console.info('[jobs] sweep skipped: lease unavailable')
+    return
+  }
 
   const now = new Date()
+  const outcomes = { sessions: 'ok', stories: 'ok', calls: 'ok', scheduled: 'ok', reminders: 'ok' }
   // Finding 26: expired sessions cannot authenticate; remove them.
   try {
     await deleteExpiredSessions(prisma, now)
   } catch (e) {
+    outcomes.sessions = 'error'
     console.warn('[jobs] expired sessions', e.message)
   }
   // Finding 26: stories expired beyond the retention window (highlights are kept).
   try {
     await deleteExpiredStories(prisma, now, resolveRetentionDays(process.env.STORY_RETENTION_DAYS))
   } catch (e) {
+    outcomes.stories = 'error'
     console.warn('[jobs] expired stories', e.message)
   }
   // Finding 29: a call that rang without an answer is marked missed. Otherwise a
@@ -1152,16 +1161,18 @@ async function runJobs() {
       emitToUser(call.receiverId, 'call:timeout', payload)
     }
   } catch (e) {
+    outcomes.calls = 'error'
     console.warn('[jobs] ringing calls', e.message)
   }
   try {
     // Recover any scheduled messages whose worker crashed after claiming
     // (`status: 'DELIVERING'`) before finalizing delivery, once the 60s lease expires.
     const staleClaimCutoff = new Date(now.getTime() - 60_000)
-    await prisma.message.updateMany({
+    const recovered = await prisma.message.updateMany({
       where: { status: 'DELIVERING', scheduledFor: { lte: now }, updatedAt: { lte: staleClaimCutoff } },
       data: { status: 'SENT' },
-    }).catch(() => {})
+    })
+    if (recovered.count) console.info('[jobs] recovered stale scheduled claims', recovered.count)
 
     const due = await prisma.message.findMany({
       // Finding 9: cancelling a scheduled message sets `status` to CANCELLED
@@ -1180,7 +1191,7 @@ async function runJobs() {
       const claimed = await prisma.message.updateMany({
         where: { id: msg.id, scheduledFor: { not: null }, status: 'SENT' },
         data: { status: 'DELIVERING', updatedAt: now },
-      }).catch(() => ({ count: 0 }))
+      })
       if (!claimed.count) continue
 
       const payload = {
@@ -1198,9 +1209,13 @@ async function runJobs() {
       }
       let delivered = false
       if (msg.conversationId) {
-        const members = await memberIdsOf(msg.conversationId)
-        if (!members.includes(msg.senderId) || !(await canSendInConversation(prisma, msg.senderId, members))) {
-          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
+        // Do not treat a failed membership query as a revoked permission: keep
+        // the claim recoverable and retry after the stale-claim timeout.
+        const memberRows = await prisma.conversationMember.findMany({ where: { conversationId: msg.conversationId }, select: { userId: true } })
+        const members = memberRows.map((row) => row.userId)
+        const permission = await canSendInConversation(prisma, msg.senderId, members)
+        if (!members.includes(msg.senderId) || !permission.allowed) {
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } })
           continue
         }
         for (const userId of members) emitToUser(userId, 'message:new', payload)
@@ -1208,17 +1223,17 @@ async function runJobs() {
       } else if (msg.groupId) {
         const membership = await prisma.groupMember.findUnique({
           where: { groupId_userId: { groupId: msg.groupId, userId: msg.senderId } },
-        }).catch(() => null)
+        })
         if (!membership) {
-          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } })
           continue
         }
-        const members = await prisma.groupMember.findMany({ where: { groupId: msg.groupId }, select: { userId: true } }).catch(() => [])
+        const members = await prisma.groupMember.findMany({ where: { groupId: msg.groupId }, select: { userId: true } })
         for (const m of members) emitToUser(m.userId, 'group:message:new', payload)
         delivered = true
       } else if (msg.receiverId) {
         if (!(await canInteract(prisma, msg.senderId, msg.receiverId, 'messagePermission'))) {
-          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } }).catch(() => {})
+          await prisma.message.update({ where: { id: msg.id }, data: { status: 'CANCELLED', scheduledFor: null } })
           continue
         }
         emitToUser(msg.receiverId, 'message:new', payload)
@@ -1229,10 +1244,11 @@ async function runJobs() {
         await prisma.message.update({
           where: { id: msg.id },
           data: { status: 'SENT', scheduledFor: null },
-        }).catch(() => {})
+        })
       }
     }
   } catch (e) {
+    outcomes.scheduled = 'error'
     console.warn('[jobs] scheduled messages', e.message)
   }
   try {
@@ -1242,25 +1258,47 @@ async function runJobs() {
       take: 50,
     })
     for (const r of reminders) {
-      // Atomic conditional claim prevents duplicate reminder notifications across overlapping ticks/replicas.
-      const claimed = await prisma.messageReminder.updateMany({
-        where: { id: r.id, notified: false },
-        data: { notified: true },
-      }).catch(() => ({ count: 0 }))
-      if (!claimed.count) continue
-      await notifyUser(r.userId, {
-        type: 'reminder',
-        title: 'Message reminder',
-        body: r.message?.content?.slice(0, 80) || 'You asked to be reminded about a message',
-      })
+      try {
+        // A deterministic notification ID makes the durable write idempotent
+        // across workers and across a crash between create and claim. Do not
+        // mark a reminder notified before its notification exists.
+        const id = 'reminder-' + crypto.createHash('sha256').update(r.id).digest('hex')
+        let row = await prisma.notification.findUnique({ where: { id } })
+        if (!row) {
+          try {
+            row = await prisma.notification.create({ data: {
+              id, userId: r.userId, type: 'reminder', title: 'Message reminder',
+              body: r.message?.content?.slice(0, 80) || 'You asked to be reminded about a message',
+            } })
+          } catch (error) {
+            // Another worker may have created the same row. Only treat the
+            // exception as a race when the expected durable row exists.
+            row = await prisma.notification.findUnique({ where: { id } })
+            if (!row) throw error
+          }
+        }
+        if (row.userId !== r.userId || row.type !== 'reminder') throw new Error('reminder notification identity mismatch')
+        const claimed = await prisma.messageReminder.updateMany({
+          where: { id: r.id, notified: false }, data: { notified: true },
+        })
+        if (claimed.count) emitToUser(r.userId, 'notification', {
+          id: row.id, type: row.type, title: row.title, body: row.body,
+          createdAt: row.createdAt.toISOString(), read: false,
+        })
+      } catch (error) {
+        outcomes.reminders = 'error'
+        console.warn('[jobs] reminder delivery failed', error.message)
+      }
     }
   } catch (e) {
+    outcomes.reminders = 'error'
     console.warn('[jobs] reminders', e.message)
   }
+  console.info(JSON.stringify({ component: 'socket-jobs', event: 'sweep', outcomes }))
 }
 
 setInterval(() => {
-  runJobs().catch(() => {})
+  runJobs().catch((error) => console.warn('[jobs] unexpected sweep failure', error.message))
 }, 30000)
 
 // Behind Caddy/nginx set SOCKET_HOST=127.0.0.1 so the port is not exposed publicly.

@@ -215,3 +215,15 @@ test('P0.3 SSRF: rejects private IPv4/IPv6, cloud metadata, internal hostnames, 
     /Blocked outbound URL/,
   )
 })
+
+test('new avatar URLs reject unsafe schemes, credentials and literal internal hosts', async () => {
+  const { isAllowedNewAvatarUrl } = await import('../../src/lib/url-safety')
+  for (const url of ['/api/files/avatar-1', 'https://example.com/photo.jpg', '', null]) {
+    assert.equal(await isAllowedNewAvatarUrl(url), true, String(url))
+  }
+  for (const url of ['http://example.com/a.jpg', 'javascript:alert(1)', '//example.com/a',
+    'https://user:pass@example.com/a', 'https://127.0.0.1/a', 'https://[::1]/a',
+    'https://metadata.google.internal/a', '/api/files/id?x=1', '/api/files/../secret']) {
+    assert.equal(await isAllowedNewAvatarUrl(url), false, url)
+  }
+})
