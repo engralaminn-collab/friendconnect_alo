@@ -1,8 +1,9 @@
 "use client"
 
 // WebRTC peer connection manager for 1:1 audio/video calls.
-// Signaling is relayed through the Socket.IO chat-service using the user's
-// personal room (`user:<id>`).
+// Signaling is relayed through the Socket.IO realtime server (socket-server.js)
+// using the user's personal room (`user:<id>`). The legacy mini-service under
+// mini-services/ is NOT used and must not be started.
 
 export type CallType = "audio" | "video"
 export type CallRole = "caller" | "callee"

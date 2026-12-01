@@ -79,6 +79,10 @@ METRICS_TOKEN=fc-verify-metrics-token-0123456789abcdef
 TURN_USERNAME=friendconnect
 TURN_PASSWORD=fc-verify-turn-pass-0123456789
 TURN_SERVERS=turn:127.0.0.1:3478
+TURN_REALM=friendconnect
+# coturn is not started by this verification, but `docker compose` interpolates
+# every service at build/up time, so the placeholder must be present.
+TURN_EXTERNAL_IP=127.0.0.1
 TRUST_PROXY=true
 EOF
 pass "throwaway .env written (backup preserved if one existed)"
