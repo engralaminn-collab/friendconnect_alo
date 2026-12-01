@@ -1,6 +1,6 @@
 # Pre-PR Validation Report — FriendConnect + Jara (2026-12-01)
 
-**Branch:** `arena/ab5255d9-friendconnect-alo` (active, not merged, not deleted) · **Base/`main` SHA:** `896f24fbfbdc27885d44fedb27796e6753ef7f60` · **Branch tip at report time:** `f559630249a23f16f5419c9fbfa12b92555bb9ae` · **Commits ahead of main:** 10.
+**Branch:** `arena/ab5255d9-friendconnect-alo` (active, not merged, not deleted) · **Base/`main` SHA:** `896f24fbfbdc27885d44fedb27796e6753ef7f60` · **Branch tip at report time:** `eb5397d6ba74fc94b60fae82d7de49afb401b595` · **Commits ahead of main:** 11.
 **PR status: NOT OPENED.** Per the standing directive this report stops before PR creation. No merge, deploy, restart of any live service, production data change, or force-push was performed. Nothing here is deployed anywhere.
 
 ---
@@ -8,9 +8,9 @@
 ## 1. Git state (verified, not assumed)
 
 - `git rev-parse origin/main` → `896f24fbfbdc27885d44fedb27796e6753ef7f60` (matches the supplied base note).
-- `git rev-parse HEAD` → `f559630249a23f16f5419c9fbfa12b92555bb9ae`.
-- `git rev-list --count origin/main..HEAD` → `10`.
-- `git status --porcelain` → clean at `f559630` (before this report's own docs commit).
+- `git rev-parse HEAD` → `eb5397df…` (this report; the code tip under test was `f559630249a23f16f5419c9fbfa12b92555bb9ae`).
+- `git rev-list --count origin/main..HEAD` → `11` (the code tip `f559630` was 10 ahead; this report adds one docs commit).
+- `git status --porcelain` → clean at `f559630` before this report's docs commit; this report adds `eb5397df…`.
 - The work claimed as "5 commits" in earlier notes is stale; the branch now carries 10 commits. Full list in §8.
 
 ## 2. GitHub Actions CI — full suite, all six jobs, all green on the final tip
@@ -95,7 +95,7 @@ Audit: `docs/audit/CHAT_SERVICE_DELETION_AUDIT.md`. It is a fail-closed legacy p
 ## 10. Commits on this branch vs `main` (`896f24f`)
 
 ```
-<this report>  (this report + reference fix — docs only)
+eb5397d6b  Pre-PR validation report (this document) + reference fix — docs only
 f559630  compose-verify: keep loopback DATABASE_URL out of compose interpolation
 9fadead  Dockerfile: generate the MySQL Prisma Client, not SQLite
 d798e5d  Cycle 5: CI gate evidence, compose verification, JARA cross-replica single-flight, audits
