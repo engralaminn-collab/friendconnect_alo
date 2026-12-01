@@ -21,12 +21,22 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Sparkles, Mic2, Loader2, AlertCircle, Send } from "lucide-react"
+import { Sparkles, Mic2, Loader2, AlertCircle, Send, Ear, EarOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { JaraHumanAvatar } from "@/components/jara/JaraHumanAvatar"
 import { publishJaraToRoom, type JaraPublisherHandle, type JaraPublisherState } from "@/lib/jara-media-publisher"
 import { attachElementToJaraBus, getJaraAudioBus, jaraOutgoingAudioTrack } from "@/lib/jara-audio-bus"
+import {
+  createTurnController,
+  noteAcceptedTranscript,
+  pushFrame,
+  setJaraSpeaking,
+  shouldRejectTranscript,
+  splitSentencesForSpeech,
+} from "@/lib/jara-voice-turn"
+import { byteTimeDomainToRms } from "@/lib/jara-vad"
+import { inferEmotion, type EmotionInference } from "@/lib/jara-expression"
 
 type JaraStageStatus =
   | "checking"
@@ -51,11 +61,14 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
   const [jarIdentity, setJaraIdentity] = useState<string | null>(null)
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null)
   const [publishEnabled, setPublishEnabled] = useState(true)
-  const [mood, setMood] = useState<"listening" | "speaking" | "idle">("listening")
+  const [mood, setMood] = useState<"listening" | "speaking" | "idle" | "interrupted">("listening")
   const [speakingLevel, setSpeakingLevel] = useState(0)
   const [ask, setAsk] = useState("")
   const [asking, setAsking] = useState(false)
   const [askNote, setAskNote] = useState<string | null>(null)
+  const [earsOn, setEarsOn] = useState(true)
+  const [lastHeard, setLastHeard] = useState<string | null>(null)
+  const [replyEmotion, setReplyEmotion] = useState<EmotionInference | null>(null)
 
   const tokenRef = useRef<{ url: string; token: string; identity: string } | null>(null)
   const publisherRef = useRef<JaraPublisherHandle | null>(null)
@@ -63,6 +76,21 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const rafRef = useRef<number>(0)
   const publishInFlightRef = useRef(false)
+  // Remote-audio capture (hands-free listening): mix tracks from the room into
+  // a silent capture graph for VAD + MediaRecorder. Nothing is played locally.
+  const remoteTracksRef = useRef<Map<string, MediaStreamTrack>>(new Map())
+  const mixCtxRef = useRef<AudioContext | null>(null)
+  const mixMergerRef = useRef<GainNode | null>(null)
+  const mixAnalyserRef = useRef<AnalyserNode | null>(null)
+  const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null)
+  const mixSourcesRef = useRef<MediaStreamAudioSourceNode[]>([])
+  const listenRafRef = useRef<number>(0)
+  const lastFrameAtRef = useRef<number>(0)
+  const turnRef = useRef(createTurnController())
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const recordedChunksRef = useRef<Blob[]>([])
+  const recordingActiveRef = useRef(false)
+  const bargePauseRef = useRef(false)
 
   // 1. Ask the server whether Jara may join this call (membership + kill switch + SFU).
   useEffect(() => {
@@ -118,6 +146,197 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
     }
   }, [conversationId])
 
+  // 2b. Hands-free listening: build a silent mixdown of the room's remote audio,
+  // run VAD/end-of-turn detection on it, record each utterance, transcribe via
+  // /api/jara/voice-turn, and inject the transcript into the ordinary messages
+  // pipeline (same governance as typing "Jara, …"). Barge-in during JARA speech
+  // stops her playback immediately.
+  const attachRemoteTrackToMix = useCallback((track: MediaStreamTrack) => {
+    const merger = mixMergerRef.current
+    const ctx = mixCtxRef.current
+    if (!merger || !ctx) return // mix not built yet — tracks are buffered in remoteTracksRef
+    try {
+      const source = ctx.createMediaStreamSource(new MediaStream([track]))
+      source.connect(merger)
+      mixSourcesRef.current.push(source)
+    } catch {
+      /* track not usable for capture */
+    }
+  }, [])
+
+  const stopRecorder = useCallback(() => {
+    const rec = recorderRef.current
+    recorderRef.current = null
+    recordingActiveRef.current = false
+    if (rec && rec.state !== "inactive") {
+      try { rec.stop() } catch { /* no-op */ }
+    }
+  }, [])
+
+  const startRecorder = useCallback(() => {
+    const dest = mixDestRef.current
+    if (!dest || recordingActiveRef.current) return
+    if (typeof MediaRecorder === "undefined") return
+    try {
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : undefined
+      recordedChunksRef.current = []
+      const rec = mime ? new MediaRecorder(dest.stream, { mimeType: mime }) : new MediaRecorder(dest.stream)
+      rec.ondataavailable = (e: BlobEvent) => {
+        if (e.data && e.data.size > 0) recordedChunksRef.current.push(e.data)
+      }
+      rec.start(250)
+      recorderRef.current = rec
+      recordingActiveRef.current = true
+    } catch {
+      recordingActiveRef.current = false
+    }
+  }, [])
+
+  const stopAndTranscribe = useCallback(async () => {
+    const rec = recorderRef.current
+    recorderRef.current = null
+    recordingActiveRef.current = false
+    if (!rec || rec.state === "inactive") return
+    const mime = rec.mimeType || "audio/webm"
+    const blob: Blob = await new Promise((resolve) => {
+      rec.onstop = () => resolve(new Blob(recordedChunksRef.current, { type: mime }))
+      try { rec.stop() } catch { resolve(new Blob([], { type: mime })) }
+    })
+    recordedChunksRef.current = []
+    if (blob.size < 1024) return // too small to hold a real utterance — drop
+    try {
+      const form = new FormData()
+      const ext = mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm"
+      form.append("audio", blob, `turn.${ext}`)
+      form.append("conversationId", conversationId)
+      const res = await fetch("/api/jara/voice-turn", { method: "POST", body: form })
+      const body = await res.json().catch(() => ({}))
+      const now = Date.now()
+      if (!res.ok || !body?.text) {
+        if (res.status === 503) {
+          setAskNote("Voice listening needs a server ASR endpoint (set JARA_ASR_URL / FASTER_WHISPER_URL). Falling back to typed requests only.")
+        }
+        return
+      }
+      const verdict = shouldRejectTranscript(turnRef.current, String(body.text), now)
+      if (verdict.reject) return
+      noteAcceptedTranscript(turnRef.current, String(body.text), now)
+      const heard = String(body.text).trim()
+      setLastHeard(heard.slice(0, 140))
+      // Same pipeline as typing — governed responder, mention detection, dedup lock, socket fan-out.
+      const msgRes = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: `Jara, ${heard}` }),
+      })
+      if (!msgRes.ok) {
+        const errBody = await msgRes.json().catch(() => ({}))
+        setAskNote(`Heard you, but could not deliver the message: ${errBody?.error || `HTTP ${msgRes.status}`}`)
+      }
+    } catch (err) {
+      setAskNote(`Voice turn failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }, [conversationId])
+
+  const stopPlaybackForBargeIn = useCallback(() => {
+    bargePauseRef.current = true
+    const audio = audioRef.current
+    if (audio) {
+      try { audio.pause() } catch { /* no-op */ }
+    }
+    cancelAnimationFrame(rafRef.current)
+    setSpeakingLevel(0)
+    setMood("interrupted")
+    setJaraSpeaking(turnRef.current, false)
+    window.setTimeout(() => setMood((m) => (m === "interrupted" ? "listening" : m)), 1400)
+  }, [])
+
+  // Build/tear down the listening graph. Depends on publish state so the room
+  // (and its remote tracks) exists before we wire the mix.
+  useEffect(() => {
+    if (!earsOn) return
+    if (stageStatus !== "publishing" && stageStatus !== "already") return // need room context
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    if (!AC) return
+    const ctx = new AC()
+    const merger = ctx.createGain()
+    merger.gain.value = 1
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 1024
+    const dest = ctx.createMediaStreamDestination()
+    merger.connect(analyser)
+    merger.connect(dest) // silent sink — never ctx.destination
+    mixCtxRef.current = ctx
+    mixMergerRef.current = merger
+    mixAnalyserRef.current = analyser
+    mixDestRef.current = dest
+    mixSourcesRef.current = []
+    for (const track of remoteTracksRef.current.values()) attachRemoteTrackToMix(track)
+
+    const bytes = new Uint8Array(analyser.fftSize)
+    lastFrameAtRef.current = performance.now()
+    const tick = () => {
+      const analyserNode = mixAnalyserRef.current
+      if (!analyserNode) return
+      listenRafRef.current = requestAnimationFrame(tick)
+      const now = performance.now()
+      const dt = now - lastFrameAtRef.current
+      if (dt < 23) return
+      lastFrameAtRef.current = now
+      analyserNode.getByteTimeDomainData(bytes)
+      const rms = byteTimeDomainToRms(bytes)
+      const events = pushFrame(turnRef.current, rms, dt)
+      for (const ev of events) {
+        if (ev.type === "utterance_start") startRecorder()
+        else if (ev.type === "utterance_end") void stopAndTranscribe()
+        else if (ev.type === "barge_in") stopPlaybackForBargeIn()
+      }
+    }
+    listenRafRef.current = requestAnimationFrame(tick)
+
+    return () => {
+      cancelAnimationFrame(listenRafRef.current)
+      stopRecorder()
+      for (const src of mixSourcesRef.current) { try { src.disconnect() } catch { /* no-op */ } }
+      mixSourcesRef.current = []
+      mixMergerRef.current = null
+      mixAnalyserRef.current = null
+      mixDestRef.current = null
+      const c = mixCtxRef.current
+      mixCtxRef.current = null
+      if (c) c.close().catch(() => {})
+    }
+  }, [earsOn, stageStatus, attachRemoteTrackToMix, startRecorder, stopAndTranscribe, stopPlaybackForBargeIn, stopRecorder])
+
+  // Mid-session kill switch: poll capability; disconnect JARA immediately if calls are disabled.
+  useEffect(() => {
+    if (stageStatus !== "publishing") return
+    const t = setInterval(() => {
+      fetch("/api/jara/calls-status", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((s) => {
+          if (s && s.calls === false) {
+            cancelAnimationFrame(listenRafRef.current)
+            stopRecorder()
+            if (audioRef.current) { try { audioRef.current.pause() } catch { /* no-op */ } }
+            const pub = publisherRef.current
+            publisherRef.current = null
+            isPublisherRef.current = false
+            if (pub) void pub.disconnect()
+            setStageStatus("disabled")
+            setStatusDetail("Jara calls were disabled by a Super Admin — the live session was stopped.")
+          }
+        })
+        .catch(() => {})
+    }, 10_000)
+    return () => clearInterval(t)
+  }, [stageStatus, stopRecorder])
+
+
   // 2. When we have both a token and the avatar canvas, publish.
   useEffect(() => {
     if (stageStatus !== "connecting" || !canvas || !publishEnabled || publishInFlightRef.current) return
@@ -130,6 +349,11 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
       token: creds.token,
       canvas,
       audioTrack: jaraOutgoingAudioTrack(),
+      listen: earsOn,
+      onRemoteAudioTrack: (track, identity) => {
+        remoteTracksRef.current.set(identity, track)
+        attachRemoteTrackToMix(track)
+      },
       onState: (state: JaraPublisherState, detail?: string) => {
         if (cancelled) return
         if (state === "publishing") {
@@ -160,12 +384,20 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
     return () => {
       cancelled = true
     }
-  }, [stageStatus, canvas, publishEnabled])
+  }, [stageStatus, canvas, publishEnabled, earsOn, attachRemoteTrackToMix])
+
 
   // 3. Tear down the publisher on unmount or when the user toggles Jara out.
   useEffect(() => {
     return () => {
       cancelAnimationFrame(rafRef.current)
+      cancelAnimationFrame(listenRafRef.current)
+      stopRecorder()
+      for (const src of mixSourcesRef.current) { try { src.disconnect() } catch { /* no-op */ } }
+      mixSourcesRef.current = []
+      const c = mixCtxRef.current
+      mixCtxRef.current = null
+      if (c) c.close().catch(() => {})
       if (audioRef.current) {
         try {
           audioRef.current.pause()
@@ -178,6 +410,40 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
       publisherRef.current = null
       if (pub) void pub.disconnect()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Play ONE synthesized chunk; resolves on end OR when a barge-in pauses it.
+  const playChunk = useCallback(async (audioBase64: string, mimeType: string): Promise<void> => {
+    const audio = new Audio(`data:${mimeType || "audio/wav"};base64,${audioBase64}`)
+    audioRef.current = audio
+    getJaraAudioBus() // ensure the graph (and outgoing track) exists before attach
+    const analyser = attachElementToJaraBus(audio)
+    if (analyser) {
+      const freq = new Uint8Array(analyser.frequencyBinCount)
+      const tick = () => {
+        if (!audioRef.current || audioRef.current !== audio) return
+        analyser.getByteFrequencyData(freq)
+        const level = Math.min(1, freq.reduce((a, b) => a + b, 0) / (freq.length * 140))
+        setSpeakingLevel(level)
+        rafRef.current = requestAnimationFrame(tick)
+      }
+      audio.addEventListener("play", () => {
+        rafRef.current = requestAnimationFrame(tick)
+      })
+    }
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        cancelAnimationFrame(rafRef.current)
+        setSpeakingLevel(0)
+        if (audioRef.current === audio) audioRef.current = null
+        resolve()
+      }
+      audio.onended = done
+      audio.onerror = done
+      audio.onpause = () => { if (bargePauseRef.current) done() }
+      audio.play().catch(done)
+    })
   }, [])
 
   const speakReply = useCallback(async (text: string) => {
@@ -187,62 +453,50 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
     if (!isPublisherRef.current) return
     // Barge-in: one Jara utterance at a time.
     if (audioRef.current) {
-      try {
-        audioRef.current.pause()
-      } catch {
-        /* no-op */
-      }
+      bargePauseRef.current = true
+      try { audioRef.current.pause() } catch { /* no-op */ }
       audioRef.current = null
     }
     setMood("speaking")
+    setJaraSpeaking(turnRef.current, true)
+    setReplyEmotion(inferEmotion(text))
     try {
-      const res = await fetch("/api/jara/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok || !body?.configured || !body?.audioBase64) {
-        setAskNote("Server TTS is not configured — Jara's reply is visible in the chat but cannot be published as voice. Browser speech is never transmitted to the room.")
-        setMood("listening")
-        return
-      }
-      const audio = new Audio(`data:${body.mimeType || "audio/wav"};base64,${body.audioBase64}`)
-      audioRef.current = audio
-      getJaraAudioBus() // ensure the graph (and outgoing track) exists before attach
-      const analyser = attachElementToJaraBus(audio)
-      if (analyser) {
-        const freq = new Uint8Array(analyser.frequencyBinCount)
-        const tick = () => {
-          if (!audioRef.current) return
-          analyser.getByteFrequencyData(freq)
-          const level = Math.min(1, freq.reduce((a, b) => a + b, 0) / (freq.length * 140))
-          setSpeakingLevel(level)
-          rafRef.current = requestAnimationFrame(tick)
+      // Long replies are synthesized sentence-by-sentence so the room hears
+      // the first audio sooner and barge-in can interrupt between chunks.
+      const chunks = splitSentencesForSpeech(text, 220)
+      for (const chunk of chunks) {
+        if (!isPublisherRef.current) break // muted/disconnected mid-speech
+        let body: any = null
+        try {
+          const res = await fetch("/api/jara/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: chunk }),
+          })
+          body = await res.json().catch(() => ({}))
+          if (!res.ok || !body?.configured || !body?.audioBase64) {
+            if (!body?.configured) {
+              setAskNote("Server TTS is not configured — Jara's reply is visible in the chat but cannot be published as voice. Browser speech is never transmitted to the room.")
+            } else {
+              setAskNote(`Voice synthesis failed for a segment: ${body?.error || `HTTP ${res.status}`}`)
+            }
+            break
+          }
+        } catch (err) {
+          setAskNote(`Voice playback failed: ${err instanceof Error ? err.message : String(err)}`)
+          break
         }
-        audio.addEventListener("play", () => {
-          rafRef.current = requestAnimationFrame(tick)
-        })
+        await playChunk(String(body.audioBase64), String(body.mimeType || "audio/wav"))
+        if (bargePauseRef.current) break // interrupted by the human — stop synthesizing further chunks
       }
-      audio.onended = () => {
-        cancelAnimationFrame(rafRef.current)
-        setSpeakingLevel(0)
-        setMood("listening")
-        if (audioRef.current === audio) audioRef.current = null
-      }
-      audio.onerror = () => {
-        cancelAnimationFrame(rafRef.current)
-        setSpeakingLevel(0)
-        setMood("idle")
-        if (audioRef.current === audio) audioRef.current = null
-      }
-      await audio.play()
+      bargePauseRef.current = false
       setAskNote(null)
-    } catch (err) {
-      setAskNote(`Voice playback failed: ${err instanceof Error ? err.message : String(err)}`)
-      setMood("idle")
+    } finally {
+      setSpeakingLevel(0)
+      setMood("listening")
+      setJaraSpeaking(turnRef.current, false)
     }
-  }, [])
+  }, [playChunk])
 
   // 4. Speak Jara's replies when they arrive over the shared socket.
   useEffect(() => {
@@ -294,6 +548,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
           mood={mood}
           speakingLevel={speakingLevel}
           size="sm"
+          emotion={replyEmotion}
           onCanvas={setCanvas}
           onRendererStatus={(s) => {
             if (s === "fallback" && publishing) {
@@ -345,8 +600,25 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
             {publishEnabled ? "In room · tap to mute" : "Out of room · tap to join"}
           </button>
           )}
+          <button
+            type="button"
+            className={`text-[10px] px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
+              earsOn ? "border-sky-500/40 text-sky-300" : "border-zinc-600 text-zinc-400"
+            }`}
+            title={earsOn ? "Jara can hear the room (AI) — tap to mute her ears" : "Jara's ears are muted — she cannot hear the room"}
+            onClick={() => setEarsOn((v) => !v)}
+            aria-pressed={earsOn}
+          >
+            {earsOn ? <Ear className="w-3 h-3" /> : <EarOff className="w-3 h-3" />}
+            {earsOn ? "Listening" : "Ears off"}
+          </button>
         </div>
         <p className="text-[10px] leading-snug text-zinc-400">{statusDetail}</p>
+        {lastHeard && (
+          <p className="text-[10px] text-sky-300/80 flex items-center gap-1 truncate" title={lastHeard}>
+            <Ear className="w-3 h-3 shrink-0" /> Heard: “{lastHeard}”
+          </p>
+        )}
 
         <form
           className="flex items-center gap-1.5"

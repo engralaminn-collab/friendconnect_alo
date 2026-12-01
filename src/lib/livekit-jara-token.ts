@@ -5,12 +5,12 @@
  * Next.js runtime: the tests mint a token with throwaway keys and verify the
  * signed claims/grants with `TokenVerifier`.
  *
- * The token grants ONLY what a media-source participant needs:
- *   roomJoin + canPublish (audio/video) in the one room.
- * It deliberately grants NO subscribe and NO data-channel access — Jara is
- * heard and seen; she does not eavesdrop on the room's other tracks or send
- * data messages from this credential. Listening/turn-taking, when implemented,
- * must mint a separate, explicitly-audited grant.
+ * Capability flags (explicit, audited at the call site):
+ *   canListen — grant subscribe so JARA can HEAR the room (required for
+ *     hands-free voice turn-taking in live calls). Spectating participants
+ *     already receive these tracks; JARA-as-participant needs the grant.
+ *   Data-channel publish is NEVER granted — JARA speaks by publishing media
+ *     tracks and by sending ordinary conversation messages, never raw data.
  */
 import { AccessToken } from 'livekit-server-sdk'
 
@@ -25,6 +25,12 @@ export interface JaraParticipantTokenParams {
   /** Display name shown to other participants. */
   name?: string
   ttlSeconds?: number
+  /**
+   * Explicitly audited opt-in to subscribe (hear) the room. Defaults to false.
+   * Callers that enable listening MUST write an audit entry (see
+   * /api/livekit/jara-participant).
+   */
+  canListen?: boolean
 }
 
 export async function mintJaraParticipantToken({
@@ -34,6 +40,7 @@ export async function mintJaraParticipantToken({
   identity,
   name = 'Jara · AI Assistant',
   ttlSeconds = JARA_PARTICIPANT_TTL_SECONDS,
+  canListen = false,
 }: JaraParticipantTokenParams): Promise<string> {
   const at = new AccessToken(apiKey, apiSecret, {
     identity,
@@ -45,7 +52,7 @@ export async function mintJaraParticipantToken({
     roomJoin: true,
     room: roomName,
     canPublish: true,
-    canSubscribe: false,
+    canSubscribe: canListen,
     canPublishData: false,
   })
   return at.toJwt()

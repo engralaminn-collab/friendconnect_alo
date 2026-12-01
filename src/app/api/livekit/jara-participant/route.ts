@@ -27,10 +27,12 @@ import { getSessionUser } from '@/lib/session'
 import { errorJson, json } from '@/lib/serialize'
 import { db } from '@/lib/db'
 import { canSendMessage } from '@/lib/authz'
-import { assertJaraEnabled } from '@/lib/jara-admin'
+import { assertJaraEnabled, writeJaraAudit } from '@/lib/jara-admin'
 import { JARA_ID } from '@/lib/jara'
 import { handleRouteError } from '@/lib/api-errors'
 import { mintJaraParticipantToken } from '@/lib/livekit-jara-token'
+import { withDistributedLock } from '@/lib/cache'
+import { requestMeta } from '@/lib/jara-admin'
 
 export async function POST(req: NextRequest) {
   const me = await getSessionUser()
@@ -82,31 +84,64 @@ export async function POST(req: NextRequest) {
   try {
     const roomService = new RoomServiceClient(wsUrl, apiKey, apiSecret)
     await roomService.createRoom({ name: roomName, emptyTimeout: 10 * 60 })
-    // Single-publisher grant: if Jara is already in the room (published from
-    // another member's device), do NOT mint another publish token — duplicate
-    // identities in LiveKit kick each other and would flip the avatar/audio
-    // back and forth for everyone. The requester becomes a spectator and
-    // simply receives the existing tracks.
-    try {
-      const participants = await roomService.listParticipants(roomName)
-      if (participants.some((p) => p.identity === JARA_ID)) {
-        return json(
-          { error: 'Jara is already presenting in this call (published from another participant device). You are receiving her tracks.', alreadyInCall: true },
-          409,
-        )
-      }
-    } catch {
-      // listParticipants may fail on older SFUs or without room-service perms;
-      // LiveKit's duplicate-identity handling is the backstop, so proceed.
-    }
   } catch {
     // Room might already exist — fine. If LiveKit is unreachable the token
     // mint still succeeds and the client reports the join failure honestly.
   }
 
+  // Single-publisher safety with a cross-instance lease: the list+mint pair is
+  // serialised per room so two devices can no longer both pass the check before
+  // either publishes (closes the previous TOCTOU window where duplicate
+  // identities would kick each other in the SFU).
+  const mint = async () => {
+    const roomService = new RoomServiceClient(wsUrl, apiKey, apiSecret)
+    try {
+      const participants = await roomService.listParticipants(roomName)
+      if (participants.some((p) => p.identity === JARA_ID)) {
+        return { alreadyInCall: true as const }
+      }
+    } catch {
+      // listParticipants may fail on older SFUs or without room-service perms;
+      // the SFU's duplicate-identity handling is the backstop, so proceed.
+    }
+    // Listening is an explicit, audited grant: JARA hears the room so she can
+    // take voice turns. She still never publishes data messages.
+    const token = await mintJaraParticipantToken({ apiKey, apiSecret, roomName, identity: JARA_ID, canListen: true })
+    return { alreadyInCall: false as const, token }
+  }
+
   try {
-    const token = await mintJaraParticipantToken({ apiKey, apiSecret, roomName, identity: JARA_ID })
-    return json({ token, url: wsUrl, roomName, identity: JARA_ID, isAI: true, name: 'Jara · AI Assistant' })
+    let outcome: { alreadyInCall: boolean; token?: string }
+    try {
+      outcome = await withDistributedLock(`fc:jara-publish:${roomName}`, 15, mint, { waitMs: 2000 })
+    } catch {
+      // Lock unavailable/contended past wait: fall back to an unlocked attempt —
+      // the SFU duplicate-identity backstop still applies; log it via audit.
+      outcome = await mint()
+      await writeJaraAudit({
+        action: 'jara.calls.single_publisher_lock_fallback',
+        actorId: me.id,
+        actorRole: me.role,
+        detail: `Distributed lock unavailable for ${roomName}; minted without lease (SFU backstop relies on duplicate-identity kick)`,
+        authorizationResult: 'allowed',
+      }).catch(() => {})
+    }
+
+    if (outcome.alreadyInCall || !outcome.token) {
+      return json(
+        { error: 'Jara is already presenting in this call (published from another participant device). You are receiving her tracks.', alreadyInCall: true },
+        409,
+      )
+    }
+    await writeJaraAudit({
+      action: 'jara.calls.token_minted',
+      actorId: me.id,
+      actorRole: me.role,
+      detail: `Jara participant token minted for ${roomName} (publish audio/video; subscribe audio+video for voice turns; NO data channel)`,
+      authorizationResult: 'allowed',
+      ...requestMeta(req),
+    }).catch(() => {})
+    return json({ token: outcome.token, url: wsUrl, roomName, identity: JARA_ID, isAI: true, name: 'Jara · AI Assistant', listening: true })
   } catch (error) {
     return handleRouteError(error, 'POST /api/livekit/jara-participant (token mint)')
   }

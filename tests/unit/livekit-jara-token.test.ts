@@ -26,7 +26,7 @@ test('mints a publish-only, single-room, AI-identified token for Jara', async ()
   assert.equal(grant?.room, 'fc-conv-123')
   assert.equal(grant?.roomJoin, true)
   assert.equal(grant?.canPublish, true)
-  assert.equal(grant?.canSubscribe, false, 'Jara credential must not subscribe to room tracks')
+  assert.equal(grant?.canSubscribe, false, 'Default credential must not subscribe; listening is an explicit opt-in')
   assert.equal(grant?.canPublishData, false, 'Jara credential must not publish data messages')
   // AI disclosure rides along in participant metadata — every client can render the badge.
   const meta = JSON.parse((claims as any).metadata ?? '{}')
@@ -38,6 +38,22 @@ test('mints a publish-only, single-room, AI-identified token for Jara', async ()
   const nbf = (claims as any).nbf as number
   const exp = (claims as any).exp as number
   assert.equal(exp - nbf, JARA_PARTICIPANT_TTL_SECONDS)
+})
+
+test('canListen opts in to subscribe explicitly; data publish is never granted', async () => {
+  const jwt = await mintJaraParticipantToken({
+    apiKey,
+    apiSecret,
+    roomName: 'fc-conv-listen',
+    identity: 'jara-ai-system-001',
+    canListen: true,
+  })
+  const verifier = new TokenVerifier(apiKey, apiSecret)
+  const claims = await verifier.verify(jwt)
+  const grant = (claims as any).video
+  assert.equal(grant?.canSubscribe, true, 'Listening grant must enable subscribe')
+  assert.equal(grant?.canPublish, true)
+  assert.equal(grant?.canPublishData, false, 'Data publish stays denied even with listening')
 })
 
 test('tokens for different rooms are not interchangeable', async () => {

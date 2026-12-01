@@ -38,6 +38,7 @@ import {
   VISME_TO_MORPH_NAME,
   VISEME_KEYS,
 } from "@/lib/jara-lipsync"
+import { expressionWeights, gazeTarget, type EmotionInference } from "@/lib/jara-expression"
 
 export type JaraHumanMood = "idle" | "listening" | "thinking" | "speaking" | "interrupted"
 export type JaraRendererStatus = "loading" | "3d" | "fallback"
@@ -55,6 +56,8 @@ export interface JaraHumanAvatarProps {
   className?: string
   /** Called when the renderer settles into "3d" or "fallback". */
   onRendererStatus?: (status: JaraRendererStatus) => void
+  /** Optional emotion inference (e.g. from the latest utterance) applied as a deterministic face layer. */
+  emotion?: EmotionInference | null
   /**
    * Called with the live WebGL canvas once rendering starts (and with null on
    * teardown). Used to capture outgoing media tracks; callers must not mutate
@@ -90,11 +93,13 @@ export function JaraHumanAvatar({
   className = "",
   onRendererStatus,
   onCanvas,
+  emotion = null,
 }: JaraHumanAvatarProps) {
   const mountRef = useRef<HTMLDivElement>(null)
   const onCanvasRef = useRef(onCanvas)
   const moodRef = useRef(mood)
   const levelRef = useRef(speakingLevel)
+  const emotionRef = useRef<EmotionInference | null>(emotion)
   useEffect(() => {
     onCanvasRef.current = onCanvas
   }, [onCanvas])
@@ -107,6 +112,9 @@ export function JaraHumanAvatar({
   useEffect(() => {
     levelRef.current = speakingLevel
   }, [speakingLevel])
+  useEffect(() => {
+    emotionRef.current = emotion
+  }, [emotion])
   useEffect(() => {
     if (typeof window === "undefined") return
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -265,6 +273,28 @@ export function JaraHumanAvatar({
         applyMorph("mouthSmile_R", Math.max(visemes.mouthSmileR, 0.22))
       }
 
+      // Deterministic emotion layer — subtle brow/mouth offsets inferred from
+      // the latest utterance text (see src/lib/jara-expression.ts).
+      const em = emotionRef.current
+      if (em && em.emotion !== "neutral") {
+        const w = expressionWeights(em.emotion, em.intensity)
+        applyMorph("browInnerUp", w.browInnerUp)
+        applyMorph("browDown_L", w.browDown_L)
+        applyMorph("browDown_R", w.browDown_R)
+        applyMorph("eyeSquint_L", w.eyeSquint_L)
+        applyMorph("eyeSquint_R", w.eyeSquint_R)
+        applyMorph("mouthFrown_L", w.mouthFrown_L)
+        applyMorph("mouthFrown_R", w.mouthFrown_R)
+        applyMorph("mouthPress_L", w.mouthPress_L)
+        applyMorph("mouthPress_R", w.mouthPress_R)
+        applyMorph("cheekSquint_L", w.cheekSquint_L)
+        applyMorph("cheekSquint_R", w.cheekSquint_R)
+        if (w.mouthSmileBoost_L > visemes.mouthSmileL) {
+          applyMorph("mouthSmile_L", w.mouthSmileBoost_L)
+          applyMorph("mouthSmile_R", w.mouthSmileBoost_R)
+        }
+      }
+
       // Blink: human cadence, both eyes.
       if (!staticFrame) {
         if (blinkStartedAt < 0 && tMs >= nextBlinkAt) {
@@ -282,10 +312,11 @@ export function JaraHumanAvatar({
         }
       }
 
-      // Breathing sway (very subtle) so the head never looks frozen.
+      // Breathing sway + bounded gaze drift so the head/eyes never look frozen.
+      const gaze = gazeTarget(t)
       if (headRoot) {
-        headRoot.rotation.y = Math.sin(t * 0.55) * 0.045
-        headRoot.rotation.x = Math.sin(t * 0.8 + 0.7) * 0.02
+        headRoot.rotation.y = Math.sin(t * 0.55) * 0.045 + gaze.x * 0.14
+        headRoot.rotation.x = Math.sin(t * 0.8 + 0.7) * 0.02 + gaze.y * 0.08
         headRoot.position.y = Math.sin(t * 1.05) * 0.012
       }
 
@@ -339,8 +370,6 @@ export function JaraHumanAvatar({
         /* best effort */
       }
     }
-    // Recreate the scene only when sizing/motion policy changes — mood and level are read via refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size, lowResource, reducedMotion, prefersReducedMotion])
 
   const box = SIZE_PX[size]

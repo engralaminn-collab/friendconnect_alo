@@ -1,0 +1,55 @@
+{
+  "tool": "secdept-preview-verify",
+  "target": "http://127.0.0.1:3100/",
+  "startedAt": "2026-12-01T14:21:36.388Z",
+  "finishedAt": "2026-12-01T14:21:36.904Z",
+  "failures": 0,
+  "warnings": 1,
+  "releaseBlocked": false,
+  "browser": {
+    "ran": false,
+    "reason": "playwright chromium not installed in this environment (npx playwright install chromium)"
+  },
+  "results": [
+    {
+      "name": "http_status",
+      "status": "pass",
+      "detail": "GET / -> 200"
+    },
+    {
+      "name": "html_document",
+      "status": "pass",
+      "detail": "received 17980 bytes"
+    },
+    {
+      "name": "html_title",
+      "status": "pass",
+      "detail": "<title>FriendConnect — Personal messaging</title>"
+    },
+    {
+      "name": "x_content_type_options",
+      "status": "pass",
+      "detail": "x-content-type-options=nosniff"
+    },
+    {
+      "name": "referrer_policy",
+      "status": "pass",
+      "detail": "referrer-policy=strict-origin-when-cross-origin"
+    },
+    {
+      "name": "x_frame_options",
+      "status": "pass",
+      "detail": "x-frame-options=DENY csp_frame_ancestors=true"
+    },
+    {
+      "name": "health_endpoint",
+      "status": "warn",
+      "detail": "GET /api/health -> 503 (degraded dependency or missing infra — verify database/realtime; NOT counted as release-blocking by this tool)"
+    },
+    {
+      "name": "browser_tier",
+      "status": "skip",
+      "detail": "skipped: playwright chromium not installed in this environment (npx playwright install chromium) — HTTP tier still executed"
+    }
+  ]
+}

@@ -39,10 +39,23 @@ export interface PublishJaraOptions {
   audioTrack?: MediaStreamTrack | null
   videoFps?: number
   onState?: (state: JaraPublisherState, detail?: string) => void
+  /**
+   * Subscribe to the room's remote tracks so JARA can HEAR participants
+   * (hands-free voice turns). Default true. Set false to join publish-only.
+   * The token itself must carry canSubscribe — mint it with canListen (see
+   * livekit-jara-token.ts); this flag only controls the client behaviour.
+   */
+  listen?: boolean
+  /**
+   * Called for every remote AUDIO track subscribed (initial + later joins).
+   * Used by the call stage to build a mixdown capture graph; audio is never
+   * attached to speakers here (that would echo the room back).
+   */
+  onRemoteAudioTrack?: (track: MediaStreamTrack, participantIdentity: string) => void
 }
 
 export async function publishJaraToRoom(options: PublishJaraOptions): Promise<JaraPublisherHandle> {
-  const { url, token, canvas, audioTrack, onState, videoFps = 30 } = options
+  const { url, token, canvas, audioTrack, onState, videoFps = 30, listen = true, onRemoteAudioTrack } = options
   const report = (state: JaraPublisherState, detail?: string) => onState?.(state, detail)
 
   let videoTrack: MediaStreamTrack | null = null
@@ -96,8 +109,21 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
     },
   }
 
+  // Register the track hook BEFORE connecting so no remote track is missed.
+  if (listen && onRemoteAudioTrack) {
+    room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+      try {
+        if ((track as any)?.kind === 'audio' && (track as any)?.mediaStreamTrack) {
+          onRemoteAudioTrack((track as any).mediaStreamTrack as MediaStreamTrack, String(participant?.identity ?? 'unknown'))
+        }
+      } catch {
+        /* ignore malformed track events */
+      }
+    })
+  }
+
   try {
-    await room.connect(url, token, { autoSubscribe: false })
+    await room.connect(url, token, { autoSubscribe: listen })
 
     if (videoTrack) {
       const track = new LocalVideoTrack(videoTrack)

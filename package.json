@@ -29,7 +29,9 @@
     "schema:migration": "node scripts/generate-mysql-migration.mjs",
     "backfill:file-access": "node scripts/backfill-file-access.cjs",
     "files:audit": "node scripts/audit-orphan-files.mjs",
-    "schema:parity": "node scripts/generate-parity-repair-migration.mjs --check && node scripts/check-provider-parity.mjs"
+    "schema:parity": "node scripts/generate-parity-repair-migration.mjs --check && node scripts/check-provider-parity.mjs",
+    "secdept:preview-verify": "node scripts/secdept-preview-verify.mjs",
+    "secdept:rollback-verify": "bash scripts/secdept-rollback-verify.sh"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.700.0",

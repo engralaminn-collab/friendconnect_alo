@@ -96,3 +96,5 @@ Unit-test execution via `npm ci` required `--ignore-scripts` (native header down
 - `ENGINEERING_AGENT_ENABLED=true` is required for department **execution** paths; read paths remain Super-Admin-gated regardless. Kill switch halts everything.
 - Audit volume is low (Super Admin only); ship `secdept.*` to SIEM in Phase 4.
 - SMS replies are terse; use REST for anything richer.
+
+> **Cycle 8 addendum (2026-12-02):** rollback + preview tooling landed — see `CYCLE_8_IMPLEMENTATION_REPORT.md`. Department registrations can now survive restarts without a schema change via `SECDEPT_AGENTS_JSON` (env seed, documented in `registry.ts`). `npm run secdept:preview-verify` and `npm run secdept:rollback-verify` are available; both emit machine-readable evidence. `ff9847a` alone does not revert cleanly — revert the pair `ff9847a^..HEAD`.

@@ -47,6 +47,47 @@ export interface AgentRegistration {
 const registry = new Map<string, AgentRegistration>()
 let seq = 0
 
+// Optional env seed so registrations survive restarts WITHOUT a schema change:
+// SECDEPT_AGENTS_JSON='[{kind,name,allowedRepos,allowedBranches,allowedFileGlobs,allowedChecks,allowedUrls,model}]'
+// Invalid entries are skipped loudly; raw model keys are still rejected.
+function seedFromEnv(): void {
+  const raw = (process.env.SECDEPT_AGENTS_JSON || '').trim()
+  if (!raw) return
+  try {
+    const entries = JSON.parse(raw)
+    if (!Array.isArray(entries)) return
+    for (const e of entries.slice(0, 25)) {
+      try {
+        const kind = e?.kind === 'browser' ? 'browser' : e?.kind === 'coding' ? 'coding' : null
+        const name = String(e?.name || '').trim().slice(0, 120)
+        if (!kind || !name) continue
+        const now = new Date().toISOString()
+        const agent: AgentRegistration = {
+          id: `dept-${kind}-seed-${(++seq).toString(36)}-${Date.now().toString(36)}`,
+          kind,
+          name,
+          status: 'registered',
+          allowedRepos: sanitizeList(e?.allowedRepos),
+          allowedBranches: sanitizeList(e?.allowedBranches),
+          allowedFileGlobs: sanitizeList(e?.allowedFileGlobs),
+          allowedChecks: sanitizeList(e?.allowedChecks),
+          allowedUrls: sanitizeList(e?.allowedUrls),
+          model: sanitizeModel(e?.model ?? null),
+          createdAt: now,
+          createdBy: 'env-seed',
+          updatedAt: now,
+        }
+        registry.set(agent.id, agent)
+      } catch {
+        console.warn('[secure-engineering] SECDEPT_AGENTS_JSON entry skipped (invalid)')
+      }
+    }
+  } catch {
+    console.warn('[secure-engineering] SECDEPT_AGENTS_JSON is not valid JSON — ignoring')
+  }
+}
+seedFromEnv()
+
 export function resetRegistryForTest(): void {
   registry.clear()
   seq = 0
