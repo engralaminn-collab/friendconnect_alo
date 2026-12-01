@@ -1,6 +1,8 @@
 # Pre-PR Validation Report — FriendConnect + Jara (2026-12-01)
 
 **Branch:** `arena/ab5255d9-friendconnect-alo` (active, not merged, not deleted) · **Base/`main` SHA:** `896f24fbfbdc27885d44fedb27796e6753ef7f60` · **Branch tip at report time:** `eb5397d6ba74fc94b60fae82d7de49afb401b595` · **Commits ahead of main:** 11.
+> Note on tip SHAs: docs-only commits after this report add one or two commits above `f559630…` (this report and a SHA-recording fix). The **CI-verified code tip is `f559630249a23f16f5419c9fbfa12b92555bb9ae`** (run [#46587873606](https://github.com/engralaminn-collab/friendconnect_alo/actions/runs/46587873606), all 6 jobs green). Docs-only pushes re-trigger the same workflow; they do not change app behavior.
+
 **PR status: NOT OPENED.** Per the standing directive this report stops before PR creation. No merge, deploy, restart of any live service, production data change, or force-push was performed. Nothing here is deployed anywhere.
 
 ---
