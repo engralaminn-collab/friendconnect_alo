@@ -28,6 +28,13 @@ export interface JaraPublisherHandle {
   readonly state: JaraPublisherState
   /** Unpublish all tracks and disconnect. Safe to call multiple times. */
   disconnect(): Promise<void>
+  /**
+   * Subscribe/unsubscribe the room's remote AUDIO tracks mid-session (ears
+   * toggle). Idempotent. When turning listening on after a publish-only join,
+   * existing publications are subscribed now, and audio publications that
+   * appear later (new participants/tracks) are auto-subscribed while enabled.
+   */
+  setListen(on: boolean): Promise<void>
 }
 
 export interface PublishJaraOptions {
@@ -85,10 +92,33 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
     },
   })
 
+  // Tracks whether remote audio should be subscribed; flipped by setListen.
+  let listenEnabled = listen
+
   let state: JaraPublisherState = 'connecting'
   const handle: JaraPublisherHandle = {
     get state() {
       return state
+    },
+    setListen: async (on: boolean) => {
+      listenEnabled = on
+      try {
+        const participants = Array.from((room as any).remoteParticipants?.values?.() ?? [])
+        for (const participant of participants) {
+          const publications = Array.from((participant as any)?.trackPublications?.values?.() ?? [])
+          for (const pub of publications) {
+            if ((pub as any)?.kind === 'audio') {
+              try {
+                ;(pub as any).setSubscribed?.(on)
+              } catch {
+                /* per-track subscribe failure — keep flipping the rest */
+              }
+            }
+          }
+        }
+      } catch {
+        /* best effort */
+      }
     },
     disconnect: async () => {
       try {
@@ -109,8 +139,8 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
     },
   }
 
-  // Register the track hook BEFORE connecting so no remote track is missed.
-  if (listen && onRemoteAudioTrack) {
+  // Register the track hooks BEFORE connecting so no remote track is missed.
+  if (onRemoteAudioTrack) {
     room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
       try {
         if ((track as any)?.kind === 'audio' && (track as any)?.mediaStreamTrack) {
@@ -118,6 +148,19 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
         }
       } catch {
         /* ignore malformed track events */
+      }
+    })
+    // When listening is (re)enabled mid-session, audio tracks published LATER
+    // (new participant, or a re-published track) must be subscribed on demand.
+    room.on(RoomEvent.TrackPublished, (pub, participant) => {
+      try {
+        if (!listenEnabled) return
+        if (participant && (participant as any) === (room as any).localParticipant) return
+        if ((pub as any)?.kind === 'audio') {
+          ;(pub as any)?.setSubscribed?.(true)
+        }
+      } catch {
+        /* best effort */
       }
     })
   }

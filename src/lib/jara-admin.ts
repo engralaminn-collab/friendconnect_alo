@@ -135,6 +135,18 @@ export async function applyJaraConfigPatch(args: {
     return { saved: created, nextVersion: ver, configHash: cfgHash }
   })
 
+  // Server-side hard enforcement of the kill switch against EXISTING JARA
+  // sessions: if this apply flips the master switch or calls kill switch off,
+  // reach into the SFU and remove the JARA participant from live rooms NOW.
+  const { maybeSweepJaraFromRooms } = await import('@/lib/jara-live-sweep')
+  const liveCallSweep = await maybeSweepJaraFromRooms({
+    previous: { isEnabled: current?.isEnabled, callsEnabled: current?.callsEnabled },
+    next: args.patch,
+    actorId: args.actor.id,
+    actorRole: args.actor.role || null,
+    source: args.source || 'apply',
+  })
+
   const meta = args.req ? requestMeta(args.req) : { ip: null, userAgent: null, requestId: null }
   await writeJaraAudit({
     action: 'config_change',
@@ -148,7 +160,7 @@ export async function applyJaraConfigPatch(args: {
     changeReason: args.reason || null,
     ...meta,
   })
-  return { ok: true, config: saved, previous: current, version: nextVersion, configHash }
+  return { ok: true, config: saved, previous: current, version: nextVersion, configHash, liveCallSweep }
 }
 // === EXISTING AUTHORIZATION (preserved for backward compatibility) ===
 

@@ -211,7 +211,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       },
     })
 
-    return json({ ok: true, proposal: { ...proposal, status: 'applied', approvedBy: me.id, appliedAt: new Date().toISOString() }, config: newLive })
+    // Server-side hard enforcement of the kill switch against EXISTING JARA
+    // sessions: if this approval flips the master switch or calls kill switch
+    // off, reach into the SFU and remove the JARA participant from live rooms NOW.
+    const { maybeSweepJaraFromRooms } = await import('@/lib/jara-live-sweep')
+    const liveCallSweep = await maybeSweepJaraFromRooms({
+      previous: { isEnabled: previousLive?.isEnabled, callsEnabled: previousLive?.callsEnabled },
+      next: newConfigData,
+      actorId: me.id,
+      actorRole: me.role as string | null,
+      source: 'proposal_approve',
+    })
+
+    return json({ ok: true, proposal: { ...proposal, status: 'applied', approvedBy: me.id, appliedAt: new Date().toISOString() }, config: newLive, liveCallSweep })
 
   } catch (e: any) {
     // Preserve previous config on failure — we already didn't delete, just try to reactivate old if needed

@@ -70,6 +70,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
   const [lastHeard, setLastHeard] = useState<string | null>(null)
   const [replyEmotion, setReplyEmotion] = useState<EmotionInference | null>(null)
 
+  const earsOnRef = useRef(true)
   const tokenRef = useRef<{ url: string; token: string; identity: string } | null>(null)
   const publisherRef = useRef<JaraPublisherHandle | null>(null)
   const isPublisherRef = useRef(false)
@@ -91,6 +92,10 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
   const recordedChunksRef = useRef<Blob[]>([])
   const recordingActiveRef = useRef(false)
   const bargePauseRef = useRef(false)
+
+  useEffect(() => {
+    earsOnRef.current = earsOn
+  }, [earsOn])
 
   // 1. Ask the server whether Jara may join this call (membership + kill switch + SFU).
   useEffect(() => {
@@ -312,6 +317,13 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
     }
   }, [earsOn, stageStatus, attachRemoteTrackToMix, startRecorder, stopAndTranscribe, stopPlaybackForBargeIn, stopRecorder])
 
+  // Mid-session ears toggle: (un)subscribe the room's remote audio on the live
+  // publisher without re-creating anything. When the publisher does not exist
+  // yet, the connect-time `listen` option governs instead.
+  useEffect(() => {
+    void publisherRef.current?.setListen?.(earsOn)
+  }, [earsOn])
+
   // Mid-session kill switch: poll capability; disconnect JARA immediately if calls are disabled.
   useEffect(() => {
     if (stageStatus !== "publishing") return
@@ -349,7 +361,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
       token: creds.token,
       canvas,
       audioTrack: jaraOutgoingAudioTrack(),
-      listen: earsOn,
+      listen: earsOnRef.current,
       onRemoteAudioTrack: (track, identity) => {
         remoteTracksRef.current.set(identity, track)
         attachRemoteTrackToMix(track)
@@ -384,7 +396,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
     return () => {
       cancelled = true
     }
-  }, [stageStatus, canvas, publishEnabled, earsOn, attachRemoteTrackToMix])
+  }, [stageStatus, canvas, publishEnabled, attachRemoteTrackToMix])
 
 
   // 3. Tear down the publisher on unmount or when the user toggles Jara out.

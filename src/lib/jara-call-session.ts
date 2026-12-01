@@ -59,7 +59,7 @@ export interface JaraTurnMetrics {
   totalMs: number
   provider: string
   sttProvider: 'whisper' | 'client-transcript'
-  ttsProvider: 'piper' | 'browser-fallback'
+  ttsProvider: 'piper' | 'openai-compatible' | 'browser-fallback'
   interrupted: boolean
 }
 
@@ -338,7 +338,7 @@ export async function processJaraCallTurn(params: {
   replyText: string
   audioBase64: string | null
   audioMimeType: string
-  ttsProvider: 'piper' | 'browser-fallback'
+  ttsProvider: 'piper' | 'openai-compatible' | 'browser-fallback'
   usedVision: boolean
   visionConfigured: boolean
   visionPermitted: boolean
