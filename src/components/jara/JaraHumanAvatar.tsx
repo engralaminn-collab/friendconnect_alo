@@ -25,7 +25,7 @@
  * explicit, labeled fallback — it never silently substitutes another graphic.
  */
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import * as THREE from "three"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js"
@@ -40,9 +40,12 @@ import {
   VISEME_KEYS,
 } from "@/lib/jara-lipsync"
 import { expressionWeights, gazeTarget, type EmotionInference } from "@/lib/jara-expression"
+import { JaraMynahAvatar, type JaraMynahAvatarStatus } from "./JaraMynahAvatar"
 
 export type JaraHumanMood = "idle" | "listening" | "thinking" | "speaking" | "interrupted"
 export type JaraRendererStatus = "loading" | "3d" | "fallback"
+/** Which renderer is asked to produce Jara's picture. */
+export type JaraAvatarProvider = "local" | "mynah"
 
 export interface JaraHumanAvatarProps {
   mood?: JaraHumanMood
@@ -65,6 +68,22 @@ export interface JaraHumanAvatarProps {
    * the canvas.
    */
   onCanvas?: (canvas: HTMLCanvasElement | null) => void
+  /**
+   * Optional external realtime avatar provider. Omitted (the default) keeps this
+   * component's behaviour identical to before. `mynah` opens a Mynah WebRTC
+   * session and only falls back to this Three.js renderer when that fails.
+   */
+  provider?: JaraAvatarProvider
+  /** Browser-facing Mynah origin + channel, from JaraMynahPublicConfig. */
+  mynah?: {
+    endpoint: string
+    slug: string
+    token?: string
+    muteRemoteAudio: boolean
+    chroma: { keyColor: string; similarity: number; smoothness: number; spill: number }
+    backgroundUrl?: string | null
+    requestMic?: boolean
+  } | null
 }
 
 const SIZE_PX: Record<"sm" | "md" | "lg", { w: number; h: number }> = {
@@ -95,6 +114,8 @@ export function JaraHumanAvatar({
   onRendererStatus,
   onCanvas,
   emotion = null,
+  provider = "local",
+  mynah = null,
 }: JaraHumanAvatarProps) {
   const mountRef = useRef<HTMLDivElement>(null)
   const onCanvasRef = useRef(onCanvas)
@@ -106,6 +127,23 @@ export function JaraHumanAvatar({
   }, [onCanvas])
   const [status, setStatus] = useState<JaraRendererStatus>("loading")
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false)
+  // External provider state. `mynahLive` short-circuits the Three.js mount:
+  // we do not spin up a second renderer while Mynah is on screen.
+  const [mynahLive, setMynahLive] = useState(false)
+  const [mynahNote, setMynahNote] = useState<string | null>(null)
+  const useMynah = provider === "mynah" && Boolean(mynah?.endpoint)
+  // True while the Mynah provider owns the picture. On any reported failure we
+  // flip back to false and the built-in renderer takes over (labelled).
+  const mynahActive = useMynah && !mynahNote
+
+  const handleMynahStatus = useCallback((next: JaraMynahAvatarStatus, detail?: string) => {
+    setMynahLive(next === "live")
+    setMynahNote(next === "fallback" ? detail || "Mynah session unavailable" : null)
+    // Surface the *observed* picture for callers that publish Jara's video.
+    if (next === "live") onRendererStatus?.("3d")
+    else if (next === "fallback") onRendererStatus?.("fallback")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider])
 
   useEffect(() => {
     moodRef.current = mood
@@ -132,8 +170,18 @@ export function JaraHumanAvatar({
   }, [status])
 
   useEffect(() => {
+    if (!mynahActive) return
+    // The local renderer must not keep running behind a live Mynah video: it
+    // would burn GPU/battery and, worse, `onCanvas` consumers (the LiveKit
+    // publisher) could capture a canvas nobody sees.
+    onCanvasRef.current?.(null)
+  }, [mynahActive])
+
+  useEffect(() => {
     const mount = mountRef.current
     if (!mount) return
+    // While the Mynah provider holds the picture, do not build a WebGL scene.
+    if (mynahActive) return
 
     if (!supportsWebGL()) {
       setStatus("fallback")
@@ -384,9 +432,37 @@ export function JaraHumanAvatar({
         /* best effort */
       }
     }
-  }, [size, lowResource, reducedMotion, prefersReducedMotion])
+  }, [size, lowResource, reducedMotion, prefersReducedMotion, mynahActive])
 
   const box = SIZE_PX[size]
+
+  // Mynah provider holds the picture (or is still connecting). The Three.js
+  // renderer is intentionally not mounted above, so there is exactly one
+  // avatar on screen at any moment.
+  if (mynahActive) {
+    return (
+      <div className="relative" style={{ width: box.w, height: box.h }}>
+        {mynah ? (
+          <JaraMynahAvatar
+            endpoint={mynah.endpoint}
+            slug={mynah.slug}
+            token={mynah.token}
+            muteRemoteAudio={mynah.muteRemoteAudio}
+            chroma={mynah.chroma}
+            backgroundUrl={mynah.backgroundUrl ?? null}
+            requestMic={mynah.requestMic}
+            onStatus={handleMynahStatus}
+            className="h-full w-full"
+          />
+        ) : null}
+        {!mynahLive ? (
+          <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/60 text-[10px] uppercase tracking-[0.18em] text-emerald-300">
+            Connecting Mynah…
+          </div>
+        ) : null}
+      </div>
+    )
+  }
 
   if (status === "fallback") {
     return (

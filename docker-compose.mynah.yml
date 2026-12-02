@@ -1,0 +1,109 @@
+# Mynah sidecar for Jara's optional photoreal realtime avatar.
+#
+# This file is the OPTIONAL half of `docs/JARA_MYNAH_INTEGRATION.md`. Nothing
+# here is referenced by docker-compose.yml, so a normal FriendConnect deployment
+# is entirely unaffected. Bring it up only when a GPU host is available:
+#
+#   git clone https://github.com/honwee/mynah /opt/mynah
+#   MYNAH_BUILD_CONTEXT=/opt/mynah docker compose -f docker-compose.mynah.yml --profile mynah up -d
+#
+# What each piece is (verified against the Mynah checkout, not guessed):
+#   cored         Go WebRTC signaling + media egress (`--listen`, default :8020).
+#                 Channel routes only exist with `--db`, so a channel slug is
+#                 meaningless without it — which is why the channel profile is
+#                 mandatory here.
+#   avatar        GPU worker that renders the talking head          (:9401)
+#   tts-edge      speech synthesis for the avatar                    (:8091)
+#   turn          semantic turn-detection worker (--turn-detector)    (:9404)
+#
+# Exposure rules (learned from Mynah's own compose topology):
+#   - `cored` is the ONLY port a browser talks to. Put HTTPS in front of it
+#     (Caddy/nginx) and set JARA_MYNAH_ENDPOINT to that public URL. Mic capture
+#     requires a secure origin, so TLS is not optional in production.
+#   - The admin listener (`--admin-listen`, default 127.0.0.1:9080) must never be
+#     published. It is deliberately absent from this file.
+#   - WebRTC media needs a reachable path to browsers. On a NAT'd host set
+#     MYNAH_STUN and/or MYNAH_ICE_TCP (passive ICE-TCP on a forwarded port) —
+#     Mynah documents both for GPU-rental hosts.
+
+services:
+  mynah-cored:
+    profiles: ["mynah"]
+    build:
+      context: ${MYNAH_BUILD_CONTEXT:?set MYNAH_BUILD_CONTEXT to a Mynah checkout}
+      dockerfile: deploy/compose/cored.Dockerfile
+    image: mynah/cored:dev
+    restart: unless-stopped
+    command:
+      - /app/bin/cored
+      - --listen=:8020
+      - --worker=mynah-avatar:9401
+      - --tts=http://mynah-tts:8091
+      - --turn-detector=${MYNAH_TURN_DETECTOR:-}
+      - --web=/app/web/user
+      - --db=/app/data/mynah.db
+      - --stun=${MYNAH_STUN:-}
+    volumes:
+      - mynah_data:/app/data
+    ports:
+      # Loopback by default; the edge proxy publishes it. Set
+      # MYNAH_CORED_BIND=0.0.0.0 only when the proxy lives on another host.
+      - "${MYNAH_CORED_BIND:-127.0.0.1}:8020:8020"
+    healthcheck:
+      # `cored` has no /healthz route; the static web entry point is the honest
+      # liveness signal for the signaling listener.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8020/index.html || exit 1"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 20s
+
+  mynah-avatar:
+    profiles: ["mynah"]
+    build:
+      context: ${MYNAH_BUILD_CONTEXT:?set MYNAH_BUILD_CONTEXT to a Mynah checkout}
+      dockerfile: deploy/compose/worker-avatar.Dockerfile
+    image: mynah/avatar:dev
+    restart: unless-stopped
+    # The worker binds its WebRTC ports on the host network upstream because ICE
+    # candidates must be reachable by browsers. Keep host networking and firewall
+    # everything except the media ports.
+    network_mode: host
+    depends_on:
+      mynah-cored:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    volumes:
+      - mynah_models:/app/models
+
+  mynah-tts:
+    profiles: ["mynah"]
+    build:
+      context: ${MYNAH_BUILD_CONTEXT:?set MYNAH_BUILD_CONTEXT to a Mynah checkout}
+      dockerfile: deploy/compose/worker-tts-edge.Dockerfile
+    image: mynah/tts-edge:dev
+    restart: unless-stopped
+    environment:
+      TTS_EDGE_PORT: "8091"
+    expose:
+      - "8091"
+
+  mynah-turn:
+    profiles: ["mynah"]
+    build:
+      context: ${MYNAH_BUILD_CONTEXT:?set MYNAH_BUILD_CONTEXT to a Mynah checkout}
+      dockerfile: deploy/compose/worker-turn.Dockerfile
+    image: mynah/turn:dev
+    restart: unless-stopped
+    expose:
+      - "9404"
+
+volumes:
+  mynah_data:
+  mynah_models:

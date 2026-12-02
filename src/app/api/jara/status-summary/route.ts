@@ -5,6 +5,7 @@ import { typedDb } from '@/lib/db-typed'
 import { getLiveJaraConfig } from '@/lib/jara-admin'
 import { getRendererCapability } from '@/lib/jara-renderer'
 import { getVoiceCapability } from '@/lib/jara-voice'
+import { getJaraMynahCapability } from '@/lib/jara-mynah'
 
 export async function GET(_req: NextRequest) {
   const me = await getSessionUser()
@@ -31,6 +32,7 @@ export async function GET(_req: NextRequest) {
       active: activeTemp ? { id: activeTemp.id, sessionId: activeTemp.sessionId, profileId: activeTemp.profileId, profile: activeTemp.profile } : null,
     },
     renderer: getRendererCapability(),
+    avatar: getJaraMynahCapability(),
     voice: getVoiceCapability(),
   })
 }

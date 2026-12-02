@@ -30,6 +30,7 @@ import {
   type VisionCapability,
 } from './ai'
 import { probeVoiceProviders, synthesizeSpeech, transcribeAudio } from './jara-voice-providers'
+import { shouldSuppressJaraTts } from './jara-mynah'
 import { JARA_ID } from './jara'
 
 export type JaraMediaState =
@@ -59,7 +60,7 @@ export interface JaraTurnMetrics {
   totalMs: number
   provider: string
   sttProvider: 'whisper' | 'client-transcript'
-  ttsProvider: 'piper' | 'openai-compatible' | 'browser-fallback'
+  ttsProvider: 'piper' | 'openai-compatible' | 'browser-fallback' | 'mynah-realtime'
   interrupted: boolean
 }
 
@@ -338,7 +339,7 @@ export async function processJaraCallTurn(params: {
   replyText: string
   audioBase64: string | null
   audioMimeType: string
-  ttsProvider: 'piper' | 'openai-compatible' | 'browser-fallback'
+  ttsProvider: 'piper' | 'openai-compatible' | 'browser-fallback' | 'mynah-realtime'
   usedVision: boolean
   visionConfigured: boolean
   visionPermitted: boolean
@@ -463,11 +464,26 @@ export async function processJaraCallTurn(params: {
     }
 
     s.state = 'speaking'
-    const tts = await synthesizeSpeech(replyText, {
-      language: params.language,
-      dataClass: 'private',
-      signal: abort.signal,
-    })
+    // Audio ownership: when a Mynah realtime avatar is enabled WITH
+    // JARA_MYNAH_AUDIO=mynah, that avatar speaks on its own RTP track. Running
+    // Jara's TTS here too would play the reply twice, so it is skipped. The
+    // reply text is still returned for the transcript/subtitles, and any stale
+    // `audio=mynah` setting with Mynah disabled cannot silence Jara because
+    // `shouldSuppressJaraTts()` also requires the provider to be enabled.
+    const tts = shouldSuppressJaraTts()
+      ? {
+          audio: null,
+          mimeType: 'audio/wav',
+          provider: 'mynah-realtime' as const,
+          local: false,
+          firstAudioMs: 0,
+          configured: true,
+        }
+      : await synthesizeSpeech(replyText, {
+          language: params.language,
+          dataClass: 'private',
+          signal: abort.signal,
+        })
     if (abort.signal.aborted) {
       throw Object.assign(new Error('Turn interrupted by user'), { status: 499 })
     }
