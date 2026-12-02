@@ -177,7 +177,7 @@ export function Sidebar({
         >
           <Download className="w-4 h-4 text-emerald-600" />
         </Button>
-        <Button variant="ghost" size="icon" className="rounded-full relative" onClick={onOpenNotifications}>
+        <Button variant="ghost" size="icon" className="rounded-full relative" onClick={onOpenNotifications} aria-label="Notifications" title="Notifications">
           <Bell className="w-5 h-5" />
           {unreadNotifications > 0 && (
             <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center">

@@ -1,5 +1,8 @@
 # API Acceptance Matrix — FriendConnect + Jara
 
+> **Current status (2026-12-01):** This is a historical report; its former pass totals, browser/provider claims and deployment statements are not evidence for the current branch. See [current execution evidence](audit/FINAL_EXECUTION_2026-12-01.md) for verified results, denominators and blockers. Production was not deployed or backed up in this session; individual group voice consent remains unenforced.
+
+
 **Date:** 2026-11-23  
 **Branch:** `arena/79557eff-friendconnect-alo` @ `816beaf` → `d24c11d` (this report verified 2026-11-23 11:07 UTC)  
 **Server:** `DATABASE_URL=file:./db/custom.db PORT=3005 node .next/standalone/server.js`  

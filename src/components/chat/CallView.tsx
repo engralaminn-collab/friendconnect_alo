@@ -54,7 +54,8 @@ export function CallView({
   const remoteOfferRef = useRef<RTCSessionDescriptionInit | null | undefined>(remoteOffer)
   useEffect(() => { remoteOfferRef.current = remoteOffer }, [remoteOffer])
   const [presentation, setPresentation] = useState<any>(null)
-  const isJaraPeer = call.peer.id === 'jara-ai-system-001' || /jara/i.test(call.peer.name || '')
+  // Display names are user-controlled and must never confer an AI identity.
+  const isJaraPeer = call.peer.id === 'jara-ai-system-001'
 
   const releasePresentation = useCallback((outcome: 'completed' | 'cancelled' | 'failed') => {
     fetch('/api/jara/presentation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'release', sessionId: call.callId, outcome }) }).catch(() => {})
@@ -244,16 +245,19 @@ export function CallView({
     mgrRef.current?.toggleVideo(next)
   }
 
-  const isVideo = call.callType === "video" && videoOn
+  // Camera toggle affects only our outgoing track, not the peer's video.
+  const isVideo = call.callType === "video"
 
   return (
     <div data-testid="call-view" data-call-status={status} data-connection-state={connState} className="fixed inset-0 z-50 bg-zinc-950 text-white flex flex-col">
       {/* Remote video (full-screen) */}
       {isVideo && !isJaraPeer && (
         <video
+          data-testid="call-remote-video"
           ref={remoteVideoRef}
           autoPlay
           playsInline
+          muted
           className="absolute inset-0 w-full h-full object-cover"
         />
       )}
@@ -271,16 +275,17 @@ export function CallView({
       )}
 
       {/* Remote audio (always, even in audio-only) */}
-      <audio ref={remoteAudioRef} autoPlay />
+      <audio data-testid="call-remote-audio" ref={remoteAudioRef} autoPlay />
 
       {/* Local video (picture-in-picture) */}
       {isVideo && (
         <video
+          data-testid="call-local-video"
           ref={localVideoRef}
           autoPlay
           playsInline
           muted
-          className="absolute bottom-24 right-4 w-32 h-48 sm:w-48 sm:h-32 object-cover rounded-xl border-2 border-white/20 mirror"
+          className={`absolute bottom-24 right-4 w-32 h-48 sm:w-48 sm:h-32 object-cover rounded-xl border-2 border-white/20 mirror ${videoOn ? "" : "hidden"}`}
           style={{ transform: "scaleX(-1)" }}
         />
       )}
@@ -343,6 +348,7 @@ export function CallView({
           className="rounded-full w-12 h-12 p-0 text-white hover:bg-white/10"
           onClick={toggleMute}
           title={muted ? "Unmute" : "Mute"}
+          aria-label={muted ? "Unmute microphone" : "Mute microphone"}
         >
           {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
         </Button>
@@ -353,6 +359,7 @@ export function CallView({
             className="rounded-full w-12 h-12 p-0 text-white hover:bg-white/10"
             onClick={toggleVideo}
             title={videoOn ? "Turn off camera" : "Turn on camera"}
+            aria-label={videoOn ? "Turn off camera" : "Turn on camera"}
           >
             {videoOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
           </Button>
@@ -364,6 +371,7 @@ export function CallView({
           className="rounded-full w-12 h-12 p-0"
           onClick={handleEnd}
           title="End call"
+          aria-label="End call"
         >
           <PhoneOff className="w-5 h-5" />
         </Button>

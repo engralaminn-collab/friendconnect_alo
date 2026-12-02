@@ -60,15 +60,17 @@ export function jaraOutgoingAudioTrack(): MediaStreamTrack | null {
   }
 }
 
-/** Route an element's audio into speakers AND the outgoing room track. */
-export function attachElementToJaraBus(audio: HTMLAudioElement): AnalyserNode | null {
+/** Route audio to the outgoing track and, by default, local speakers. */
+export function attachElementToJaraBus(audio: HTMLAudioElement, options: { localPlayback?: boolean } = {}): AnalyserNode | null {
   try {
-    const { ctx, tap } = getJaraAudioBus()
+    const { ctx, tap, mediaDestination } = getJaraAudioBus()
     const source = ctx.createMediaElementSource(audio)
     const analyser = ctx.createAnalyser()
     analyser.fftSize = 256
     source.connect(analyser)
-    analyser.connect(tap)
+    // In a LiveKit call the human participant hears Jara's subscribed track.
+    // Sending the same source to speakers here too causes a delayed double echo.
+    analyser.connect(options.localPlayback === false ? mediaDestination : tap)
     return analyser
   } catch {
     return null

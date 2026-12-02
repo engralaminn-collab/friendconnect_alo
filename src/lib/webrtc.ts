@@ -65,6 +65,8 @@ export class WebRTCManager {
   private remoteStream: MediaStream | null = null
   private pendingIce: RTCIceCandidateInit[] = []
   private remoteDescSet = false
+  private ended = false
+  private started = false
   private socket: any
   private targetUserId: string
   private callType: CallType
@@ -92,15 +94,30 @@ export class WebRTCManager {
   }
 
   async start(): Promise<MediaStream> {
+    if (this.ended || this.started) throw new Error("Call has already started or ended")
+    this.started = true
     const constraints: MediaStreamConstraints = {
       audio: true,
       video: this.callType === "video" ? { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } } : false,
     }
-    this.localStream = await navigator.mediaDevices.getUserMedia(constraints)
+    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    // A user can hang up while the permission prompt is open. `end()` cannot
+    // stop tracks it has not received yet, so dispose late arrivals here.
+    if (this.ended) {
+      for (const track of stream.getTracks()) track.stop()
+      throw new Error("Call ended while media was being acquired")
+    }
+    this.localStream = stream
 
     const iceServers = await fetchIceServers()
+    if (this.ended) throw new Error("Call ended while ICE configuration was loading")
     const config: IceServers = { iceServers }
-    this.pc = new RTCPeerConnection(config)
+    try {
+      this.pc = new RTCPeerConnection(config)
+    } catch (error) {
+      this.end()
+      throw error
+    }
 
     for (const track of this.localStream.getTracks()) {
       this.pc.addTrack(track, this.localStream)
@@ -196,6 +213,8 @@ export class WebRTCManager {
   }
 
   end() {
+    this.ended = true
+    this.pendingIce = []
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) track.stop()
       this.localStream = null

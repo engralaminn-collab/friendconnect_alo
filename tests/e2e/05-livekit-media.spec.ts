@@ -92,6 +92,22 @@ test.describe('LiveKit media: Jara publishes as an AI participant', () => {
     // Bob is a spectator (Alice's device publishes Jara) — the stage must say so.
     await expect(bobOverlay.getByText(/already presenting/)).toBeVisible({ timeout: 30_000 })
 
+    // Leave and rejoin JARA from the presenting device. The shared Web Audio
+    // bus track must survive unpublish; otherwise the second join publishes an
+    // already-ended track and listeners receive no voice. This checks track
+    // lifecycle only, not audible TTS or separate physical devices.
+    const jaraAudio = bobOverlay.locator('audio[data-participant-identity="jara-ai-system-001"]')
+    const isLiveAudio = () => jaraAudio.evaluate((el: HTMLAudioElement) =>
+      (el.srcObject as MediaStream | null)?.getAudioTracks().some((track) => track.readyState === 'live') ?? false)
+    await expect(jaraAudio).toHaveCount(1, { timeout: 30_000 })
+    await expect.poll(isLiveAudio, { timeout: 30_000 }).toBe(true)
+    await aliceOverlay.getByRole('button', { name: /In room · tap to leave/ }).click()
+    await expect(jaraAudio).toHaveCount(0, { timeout: 30_000 })
+    await aliceOverlay.getByRole('button', { name: /Out of room · tap to join/ }).click()
+    await expect(aliceOverlay.getByText(/Live in the room/)).toBeVisible({ timeout: 60_000 })
+    await expect(jaraAudio).toHaveCount(1, { timeout: 30_000 })
+    await expect.poll(isLiveAudio, { timeout: 30_000 }).toBe(true)
+
     await alicePage.close()
     await bobPage.close()
   })

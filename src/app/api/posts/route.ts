@@ -67,8 +67,9 @@ export async function POST(req: NextRequest) {
     if (!content) return errorJson("Content required", 400)
     if (content.length > 10_000) return errorJson("Content too long", 400)
 
-    const rawVis = typeof body.visibility === "string" ? body.visibility.trim().toLowerCase() : "friends"
-    const visibility = ALLOWED_VISIBILITY.has(rawVis) ? rawVis : "friends"
+    const rawVis = body.visibility === undefined ? "friends" : typeof body.visibility === "string" ? body.visibility.trim().toLowerCase() : ""
+    if (!ALLOWED_VISIBILITY.has(rawVis)) return errorJson("Invalid visibility", 400)
+    const visibility = rawVis
 
     let mediaUrl: string | null = null
     if (body.mediaUrl !== undefined && body.mediaUrl !== null && body.mediaUrl !== "") {

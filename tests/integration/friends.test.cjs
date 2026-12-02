@@ -187,6 +187,20 @@ test('friend request lifecycle: request, accept, list, remove', { timeout: 120_0
   assert.equal(requested.body.status, 'PENDING')
   assert.equal(requested.body.changed, true)
 
+  // Notifications are persisted for their recipient, not visible or mutable by others.
+  assert.equal((await fetch(`${base}/api/notifications`)).status, 401)
+  assert.equal((await fetch(`${base}/api/notifications`, { method: 'PATCH' })).status, 401)
+  const bobNotifications = await b('/api/notifications?unread=1')
+  assert.equal(bobNotifications.status, 200)
+  const requestNotification = bobNotifications.body.notifications.find((n) => n.type === 'friend_request')
+  assert.ok(requestNotification, 'the recipient gets a persisted friend-request notification')
+  assert.equal(requestNotification.userId, bobId)
+  assert.ok(!(await a('/api/notifications')).body.notifications.some((n) => n.id === requestNotification.id))
+  assert.equal((await a('/api/notifications', { method: 'PATCH' })).status, 200)
+  assert.ok((await b('/api/notifications?unread=1')).body.notifications.some((n) => n.id === requestNotification.id))
+  assert.equal((await b('/api/notifications', { method: 'PATCH' })).status, 200)
+  assert.ok(!(await b('/api/notifications?unread=1')).body.notifications.some((n) => n.id === requestNotification.id))
+
   // Repeating a request is idempotent, not an error.
   const repeated = await a('/api/friends', {
     method: 'POST',
@@ -259,6 +273,38 @@ test('friend request lifecycle: request, accept, list, remove', { timeout: 120_0
   const carol = await registerAndLogin(base, 'Carol')
   const c = client(base, carol.jar)
   const carolId = (await c('/api/me')).body?.user?.id
+
+  // Real Post, PostComment and PostReaction delegates: authorization, validation and persistence.
+  assert.equal((await fetch(`${base}/api/posts`)).status, 401)
+  assert.equal((await a('/api/posts', { method: 'POST', body: JSON.stringify({ content: ' ' }) })).status, 400)
+  assert.equal((await a('/api/posts', { method: 'POST', body: JSON.stringify({ content: 'test', visibility: 'private-typo' }) })).status, 400)
+  assert.equal((await a('/api/posts', { method: 'POST', body: JSON.stringify({ content: 'test', visibility: false }) })).status, 400)
+  const privatePost = await a('/api/posts', { method: 'POST', body: JSON.stringify({ content: 'private post', visibility: 'private' }) })
+  const friendsPost = await a('/api/posts', { method: 'POST', body: JSON.stringify({ content: 'friends post', visibility: 'friends' }) })
+  const publicPost = await a('/api/posts', { method: 'POST', body: JSON.stringify({ content: 'public post', visibility: 'public' }) })
+  for (const result of [privatePost, friendsPost, publicPost]) assert.equal(result.status, 201, JSON.stringify(result.body))
+  const ids = (await b('/api/posts')).body.posts.map((p) => p.id)
+  assert.ok(!ids.includes(privatePost.body.post.id))
+  assert.ok(ids.includes(friendsPost.body.post.id) && ids.includes(publicPost.body.post.id))
+  const outsiderIds = (await c('/api/posts')).body.posts.map((p) => p.id)
+  assert.ok(outsiderIds.includes(publicPost.body.post.id))
+  assert.ok(!outsiderIds.includes(friendsPost.body.post.id) && !outsiderIds.includes(privatePost.body.post.id))
+  const commentPath = `/api/posts/${friendsPost.body.post.id}/comment`
+  const reactPath = `/api/posts/${friendsPost.body.post.id}/react`
+  assert.equal((await c(commentPath, { method: 'POST', body: JSON.stringify({ content: 'unauthorized' }) })).status, 404)
+  assert.equal((await c(reactPath, { method: 'POST', body: JSON.stringify({ emoji: '👍' }) })).status, 404)
+  assert.equal((await b(commentPath, { method: 'POST', body: JSON.stringify({ content: '' }) })).status, 400)
+  assert.equal((await b('/api/posts/no-such-post/comment', { method: 'POST', body: JSON.stringify({ content: 'test' }) })).status, 404)
+  const comment = await b(commentPath, { method: 'POST', body: JSON.stringify({ content: 'A real comment' }) })
+  assert.equal(comment.status, 201, JSON.stringify(comment.body))
+  assert.equal(comment.body.comment.authorId, bobId)
+  assert.equal((await b(reactPath, { method: 'POST', body: JSON.stringify({ emoji: '👍' }) })).body.action, 'added')
+  let savedPost = (await b('/api/posts')).body.posts.find((p) => p.id === friendsPost.body.post.id)
+  assert.ok(savedPost.comments.some((item) => item.id === comment.body.comment.id))
+  assert.ok(savedPost.reactions.some((item) => item.userId === bobId && item.emoji === '👍'))
+  assert.equal((await b(reactPath, { method: 'POST', body: JSON.stringify({ emoji: '👍' }) })).body.action, 'removed')
+  savedPost = (await b('/api/posts')).body.posts.find((p) => p.id === friendsPost.body.post.id)
+  assert.ok(!savedPost.reactions.some((item) => item.userId === bobId && item.emoji === '👍'))
   await a('/api/friends', { method: 'POST', body: JSON.stringify({ action: 'request', targetId: carolId }) })
   assert.equal((await c('/api/friends/requests')).body.incoming.length, 1)
 

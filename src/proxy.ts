@@ -39,9 +39,13 @@ const ALLOW_FRAME_PREVIEW = process.env.ALLOW_FRAME_PREVIEW === 'true'
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  // three.js KTX2Loader creates its transcoder as a blob worker. This grants
+  // no additional external script origins and does not relax frame protection.
+  "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
-  "media-src 'self' blob:",
+  // JARA's server TTS is returned as base64 and played as a data: audio URL.
+  "media-src 'self' blob: data:",
   "connect-src 'self' ws: wss: https:",
   "font-src 'self' data:",
   "object-src 'none'",

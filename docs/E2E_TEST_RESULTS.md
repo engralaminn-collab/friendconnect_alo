@@ -1,0 +1,3 @@
+# Browser and E2E results — current branch
+
+**Status: PARTIAL.** See [execution evidence](audit/FINAL_EXECUTION_2026-12-01.md) for test counts and environment. Browser regressions use disposable SQLite, isolated processes and Chromium. The real peer-to-peer media test uses fake capture devices; Jara playback cleanup uses injected PCM. These are not proof of physical microphone/camera, real speech synthesis, Bengali speech, a live AI model, TURN, deployed production, or a LiveKit SFU. The LiveKit test skips if the service is absent. Profile/notifications/logout are tested in a mobile-sized Chromium viewport, not actual mobile hardware. Group per-participant consent remains unimplemented.

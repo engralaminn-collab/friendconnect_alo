@@ -28,17 +28,24 @@ export function NotificationsPanel({
   onMarkAllRead: () => void
 }) {
   const [items, setItems] = useState<NotificationData[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
+    setLoading(true)
+    setError(null)
     async function load() {
       try {
         const r = await fetch("/api/notifications")
+        if (!r.ok) throw new Error(`Notifications unavailable (HTTP ${r.status}).`)
         const body = await r.json()
         if (cancelled) return
-        setItems(body.notifications || [])
-      } catch {}
+        setItems(Array.isArray(body.notifications) ? body.notifications : [])
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Notifications unavailable.")
+      } finally { if (!cancelled) setLoading(false) }
     }
     load()
     return () => { cancelled = true }
@@ -46,10 +53,12 @@ export function NotificationsPanel({
 
   async function handleMarkAll() {
     try {
-      await fetch("/api/notifications", { method: "PATCH" })
+      setError(null)
+      const response = await fetch("/api/notifications", { method: "PATCH" })
+      if (!response.ok) throw new Error(`Could not mark notifications read (HTTP ${response.status}).`)
       setItems((prev) => prev.map((n) => ({ ...n, read: true })))
       onMarkAllRead()
-    } catch {}
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not mark notifications read.") }
   }
 
   return (
@@ -59,7 +68,8 @@ export function NotificationsPanel({
           <DialogTitle className="flex items-center gap-2"><Bell className="w-4 h-4" /> Notifications</DialogTitle>
           <DialogDescription>Recent activity across your account.</DialogDescription>
         </DialogHeader>
-        {items.length === 0 ? (
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {loading ? <p className="text-sm text-muted-foreground" role="status">Loading notifications…</p> : error && items.length === 0 ? null : items.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground text-sm">
             <Bell className="w-6 h-6 mx-auto mb-2 opacity-50" />
             No notifications yet.

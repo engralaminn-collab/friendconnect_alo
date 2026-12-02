@@ -120,6 +120,10 @@
     "node": ">=20.11"
   },
   "overrides": {
-    "nodemailer": "$nodemailer"
+    "nodemailer": "$nodemailer",
+    "cross-spawn": "7.1.0",
+    "engine.io-client": {
+      "ws": "8.23.1"
+    }
   }
 }

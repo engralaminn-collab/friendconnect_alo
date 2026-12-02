@@ -8,7 +8,7 @@ Curated open-source AI models and infrastructure for **Jara** (FriendConnect's A
 
 | # | Project | GitHub | Notes |
 |---|---------|--------|-------|
-| 1 | Mynah | [honwee/mynah](https://github.com/honwee/mynah) | Lightweight 2D avatar baseline |
+| 1 | Mynah | [honwee/mynah](https://github.com/honwee/mynah) | Apache-2.0 real-time WebRTC digital-human pipeline with pluggable GPU workers; not integrated; model/service licenses are separate |
 | 2 | AI Avatar System | [PunithVT/ai-avatar-system](https://github.com/PunithVT/ai-avatar-system) | Avatar system reference implementation |
 | 3 | Vivora | [sur950/vivora](https://github.com/sur950/vivora) | Digital human/avatar project |
 | 4 | Nosi | [ZoreAnuj/nosi](https://github.com/ZoreAnuj/nosi) | Avatar/assistant experiment |

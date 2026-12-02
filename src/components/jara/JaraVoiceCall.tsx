@@ -57,9 +57,11 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   const [cameraOn, setCameraOn] = useState(initialMode === "video")
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user")
   const [presentationGuide, setPresentationGuide] = useState(initialMode === "video")
-  const [transcriptionConsent, setTranscriptionConsent] = useState(true)
-  const [retainTranscript, setRetainTranscript] = useState(true)
-  const [visionConsent, setVisionConsent] = useState(initialMode === "video")
+  // Sensitive capture, retention and vision analysis require affirmative
+  // consent for this session; choosing a video mode is not itself consent.
+  const [transcriptionConsent, setTranscriptionConsent] = useState(false)
+  const [retainTranscript, setRetainTranscript] = useState(false)
+  const [visionConsent, setVisionConsent] = useState(false)
   const [lowResourceAvatar, setLowResourceAvatar] = useState(false)
   const [framing, setFraming] = useState<"full-body" | "upper-body">("full-body")
   const [jaraMood, setJaraMood] = useState<JaraMood>("idle")
@@ -84,11 +86,16 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   const [error, setError] = useState<string | null>(null)
 
   const sessionIdRef = useRef<string | null>(null)
+  const lifecycleRef = useRef(0)
+  const mediaRequestRef = useRef(0)
+  const analysisCtxRef = useRef<AudioContext | null>(null)
   const turnAbortRef = useRef<AbortController | null>(null)
   const recognitionRef = useRef<any>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const recordedChunksRef = useRef<Blob[]>([])
   const synthRef = useRef<SpeechSynthesisUtterance | null>(null)
+  const playbackGenerationRef = useRef(0)
+  const playbackCleanupRef = useRef<(() => void) | null>(null)
   const listeningRef = useRef(true)
   const historyRef = useRef<{ role: string; content: string; audioBase64?: string; audioMimeType?: string }[]>([])
   const speakingRef = useRef(false)
@@ -124,118 +131,181 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   }, [cameraOn, visionConsent])
 
   const stopAudioPlayback = useCallback(() => {
-    if (audioRef.current) {
-      try { audioRef.current.pause() } catch {}
-      audioRef.current = null
-    }
-    if (typeof window !== "undefined" && window.speechSynthesis?.speaking) {
+    // Invalidate pending play() promises and detach old handlers before pause;
+    // paused media does not reliably fire ended/error to release its graph.
+    playbackGenerationRef.current += 1
+    const utterance = synthRef.current
+    const cleanup = playbackCleanupRef.current
+    playbackCleanupRef.current = null
+    cleanup?.()
+    synthRef.current = null
+    if (utterance && typeof window !== "undefined" && window.speechSynthesis) {
+      utterance.onboundary = null
+      utterance.onend = null
+      utterance.onerror = null
       try { window.speechSynthesis.cancel() } catch {}
     }
+    audioRef.current = null
     setSpeakingLevel(0)
     speakingRef.current = false
   }, [])
 
+  const releaseCallResources = useCallback(() => {
+    // Invalidate first: late permission/session responses must dispose their
+    // own resources instead of resurrecting a call after it was closed.
+    lifecycleRef.current += 1
+    mediaRequestRef.current += 1
+    listeningRef.current = false
+    turnAbortRef.current?.abort()
+    const recorder = mediaRecorderRef.current
+    mediaRecorderRef.current = null
+    if (recorder) {
+      recorder.onstop = null // ending a call must not submit a partial recording
+      try { if (recorder.state !== "inactive") recorder.stop() } catch { /* already stopped */ }
+    }
+    recordedChunksRef.current = []
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    if (recognition) {
+      recognition.onend = null
+      recognition.onresult = null
+      try { recognition.stop() } catch { /* already stopped */ }
+    }
+    stopAudioPlayback()
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    analyserRef.current = null
+    const ctx = analysisCtxRef.current
+    analysisCtxRef.current = null
+    if (ctx) void ctx.close().catch(() => {})
+    const sid = sessionIdRef.current
+    sessionIdRef.current = null
+    if (sid) {
+      void fetch(`/api/jara/call/${encodeURIComponent(sid)}`, { method: "DELETE" }).catch(() => {})
+    }
+  }, [stopAudioPlayback])
+
   const speak = useCallback(async (text: string, audioBase64?: string | null, audioMimeType?: string) => {
     if (!text && !audioBase64) return
     stopAudioPlayback()
+    const generation = playbackGenerationRef.current
+    const current = () => playbackGenerationRef.current === generation
     setJaraMood("speaking")
     speakingRef.current = true
 
-    // Prefer real server-generated Piper TTS audio when returned by the call session
     if (audioBase64) {
+      const audio = new Audio(`data:${audioMimeType || "audio/wav"};base64,${audioBase64}`)
+      audioRef.current = audio
+      let rafId = 0
+      let audioCtx: AudioContext | null = null
+      const dispose = () => {
+        if (rafId) cancelAnimationFrame(rafId)
+        audio.onended = null
+        audio.onerror = null
+        try { audio.pause() } catch {}
+        if (audioCtx) { void audioCtx.close().catch(() => {}); audioCtx = null }
+        if (audioRef.current === audio) audioRef.current = null
+        if (playbackCleanupRef.current === dispose) playbackCleanupRef.current = null
+      }
+      playbackCleanupRef.current = dispose
       try {
-        const audio = new Audio(`data:${audioMimeType || "audio/wav"};base64,${audioBase64}`)
-        audioRef.current = audio
-        let rafId = 0
-        let audioCtx: AudioContext | null = null
         try {
           const Ctx = window.AudioContext || (window as any).webkitAudioContext
           audioCtx = new Ctx()
-          const source = audioCtx.createMediaElementSource(audio)
-          const analyser = audioCtx.createAnalyser()
+          const source = audioCtx!.createMediaElementSource(audio)
+          const analyser = audioCtx!.createAnalyser()
           analyser.fftSize = 128
           source.connect(analyser)
-          analyser.connect(audioCtx.destination)
+          analyser.connect(audioCtx!.destination)
           const freq = new Uint8Array(analyser.frequencyBinCount)
           const tick = () => {
-            if (!speakingRef.current) return
+            if (!current() || !speakingRef.current) return
             analyser.getByteFrequencyData(freq)
-            const level = Math.min(1, freq.reduce((a, b) => a + b, 0) / (freq.length * 140))
-            setSpeakingLevel(level)
+            setSpeakingLevel(Math.min(1, freq.reduce((a, b) => a + b, 0) / (freq.length * 140)))
             rafId = requestAnimationFrame(tick)
           }
           rafId = requestAnimationFrame(tick)
-        } catch {}
-
-        const cleanup = (nextMood: JaraMood) => {
-          if (rafId) cancelAnimationFrame(rafId)
-          if (audioCtx) audioCtx.close().catch(() => {})
-          audioRef.current = null
+        } catch { /* Playback may still work without the optional analyser. */ }
+        audio.onended = () => {
+          dispose()
+          if (!current()) return
           setSpeakingLevel(0)
-          setJaraMood(nextMood)
+          setJaraMood("listening")
           speakingRef.current = false
-          if (nextMood === "listening" && !mutedRef.current) {
-            try { recognitionRef.current?.start() } catch {}
-          }
+          if (!mutedRef.current) { try { recognitionRef.current?.start() } catch {} }
         }
-        audio.onended = () => cleanup("listening")
-        audio.onerror = () => cleanup("idle")
+        audio.onerror = () => {
+          dispose()
+          if (!current()) return
+          setSpeakingLevel(0)
+          setJaraMood("idle")
+          speakingRef.current = false
+        }
         await audio.play()
+        if (!current()) dispose()
         return
       } catch {
-        // Browser autoplay or decode failed; degrade transparently to browser SpeechSynthesis
+        dispose()
+        if (!current()) return
+        // Browser autoplay/decode failed; try the labelled browser TTS fallback.
       }
     }
 
-    if (typeof window === "undefined" || !window.speechSynthesis) {
+    if (typeof window === "undefined" || !window.speechSynthesis || !text) {
       setSpeakingLevel(0)
       setJaraMood("listening")
       speakingRef.current = false
       return
     }
 
+    speakingRef.current = true
+    setJaraMood("speaking")
     const voices = window.speechSynthesis.getVoices()
     let voice: SpeechSynthesisVoice | null = null
     const lang = config?.voiceLanguage || "bn"
     if (lang === "bn") {
-      voice =
-        voices.find(
-          (v) =>
-            v.lang.toLowerCase().includes("bn") ||
-            v.name.toLowerCase().includes("bengali") ||
-            v.name.toLowerCase().includes("bangla"),
-        ) || null
+      voice = voices.find((v) => v.lang.toLowerCase().includes("bn") || v.name.toLowerCase().includes("bengali") || v.name.toLowerCase().includes("bangla")) || null
     }
     if (!voice) voice = voices.find((v) => v.lang.startsWith("en")) || voices[0] || null
-
     const utter = new SpeechSynthesisUtterance(text)
     if (voice) utter.voice = voice
     utter.rate = Number(config?.speakingSpeed) || 1.0
     utter.pitch = Number(config?.pitch) || 1.0
     utter.lang = lang === "bn" ? "bn-BD" : "en-US"
-
-    const lvlInterval = setInterval(() => {
-      setSpeakingLevel(0.28 + Math.random() * 0.72)
-    }, 110)
-
-    utter.onboundary = () => setSpeakingLevel(0.85)
+    // SpeechSynthesis exposes word boundaries, not a capturable audio waveform.
+    // Do not present random animation as measured lip-sync.
+    let boundaryTimer: ReturnType<typeof setTimeout> | null = null
+    const dispose = () => {
+      if (boundaryTimer) clearTimeout(boundaryTimer)
+      utter.onboundary = null
+      utter.onend = null
+      utter.onerror = null
+      if (synthRef.current === utter) synthRef.current = null
+      if (playbackCleanupRef.current === dispose) playbackCleanupRef.current = null
+    }
+    utter.onboundary = () => {
+      if (!current()) return
+      setSpeakingLevel(0.5)
+      if (boundaryTimer) clearTimeout(boundaryTimer)
+      boundaryTimer = setTimeout(() => { if (current()) setSpeakingLevel(0) }, 100)
+    }
     utter.onend = () => {
-      clearInterval(lvlInterval)
+      dispose()
+      if (!current()) return
       setSpeakingLevel(0)
       setJaraMood("listening")
       speakingRef.current = false
-      if (!mutedRef.current) {
-        try { recognitionRef.current?.start() } catch {}
-      }
+      if (!mutedRef.current) { try { recognitionRef.current?.start() } catch {} }
     }
     utter.onerror = () => {
-      clearInterval(lvlInterval)
+      dispose()
+      if (!current()) return
       setSpeakingLevel(0)
       setJaraMood("idle")
       speakingRef.current = false
     }
-
     synthRef.current = utter
+    playbackCleanupRef.current = dispose
     window.speechSynthesis.speak(utter)
   }, [config, stopAudioPlayback])
 
@@ -257,8 +327,9 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         })
       } catch {}
     }
+    const lifecycle = lifecycleRef.current
     setTimeout(() => {
-      setJaraMood((prev) => (prev === "interrupted" ? "listening" : prev))
+      if (lifecycle === lifecycleRef.current) setJaraMood((prev) => (prev === "interrupted" ? "listening" : prev))
     }, 650)
   }, [stopAudioPlayback])
 
@@ -353,6 +424,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           let currentEvent = "message"
           while (true) {
             const { value, done } = await reader.read()
+            if (abort.signal.aborted) return
             if (done) break
             buf += decoder.decode(value, { stream: true })
             const frames = buf.split("\n\n")
@@ -387,6 +459,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           finalPayload = await res.json()
         }
 
+        if (abort.signal.aborted) return
         if (!finalPayload || !finalPayload.replyText) {
           throw new Error("Empty reply from Jara call session")
         }
@@ -414,7 +487,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         onTranscript?.(reply, false)
         await speak(reply, finalPayload.audioBase64, finalPayload.audioMimeType)
       } catch (e: any) {
-        if (e?.name === "AbortError") return
+        if (abort.signal.aborted || e?.name === "AbortError") return
         setJaraMood("idle")
         const msg = e?.message || "Voice request failed"
         setConnectionWarning(msg)
@@ -437,6 +510,9 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   )
 
   const attachMediaTracks = useCallback(async (wantVideo: boolean, facing: "user" | "environment") => {
+    const lifecycle = lifecycleRef.current
+    const request = ++mediaRequestRef.current
+    const current = () => lifecycle === lifecycleRef.current && request === mediaRequestRef.current
     streamRef.current?.getTracks().forEach((t) => t.stop())
     streamRef.current = null
     let stream: MediaStream
@@ -446,6 +522,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         video: wantVideo ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
       })
     } catch {
+      if (!current()) throw new Error("Call ended while media was being acquired")
       if (wantVideo) {
         toast.info("Camera unavailable — continuing with audio + Jara full-body office presenter")
         setCameraOn(false)
@@ -453,6 +530,10 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
       } else {
         throw new Error("Microphone access failed — call requires HTTPS or localhost")
       }
+    }
+    if (!current()) {
+      stream.getTracks().forEach((track) => track.stop())
+      throw new Error("Call ended while media was being acquired")
     }
     streamRef.current = stream
     if (videoRef.current && stream.getVideoTracks().length > 0) {
@@ -464,6 +545,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
 
   const createServerSession = useCallback(
     async (mode: "audio" | "video"): Promise<CallSessionInfo> => {
+      const lifecycle = lifecycleRef.current
       const res = await fetch("/api/jara/call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -480,6 +562,12 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
       if (!res.ok || !data?.session?.sessionId) {
         throw new Error(data?.error || "Could not create Jara media call session")
       }
+      if (lifecycle !== lifecycleRef.current) {
+        // The server already created this session: explicitly end it even if
+        // the client closed while the response was in flight.
+        void fetch(`/api/jara/call/${encodeURIComponent(data.session.sessionId)}`, { method: "DELETE" }).catch(() => {})
+        throw new Error("Call ended while the session was being created")
+      }
       sessionIdRef.current = data.session.sessionId
       setSessionInfo(data.session)
       return data.session as CallSessionInfo
@@ -490,6 +578,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   useEffect(() => {
     if (!voiceReady) return
     let mounted = true
+    const lifecycle = ++lifecycleRef.current
     setState("requesting")
     setConnectionWarning(null)
 
@@ -499,13 +588,14 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           attachMediaTracks(callMode === "video" && cameraOn, facingMode),
           createServerSession(callMode),
         ])
-        if (!mounted) return
+        if (!mounted || lifecycle !== lifecycleRef.current) return
 
         setState("active")
         setJaraMood("listening")
 
         try {
           const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
+          analysisCtxRef.current = ctx
           const src = ctx.createMediaStreamSource(stream)
           const analyser = ctx.createAnalyser()
           analyser.fftSize = 256
@@ -545,7 +635,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
                 void sendInterrupt()
               }
               setTimeout(() => {
-                if (finalText.trim().length > 2) {
+                if (mounted && lifecycle === lifecycleRef.current && !mutedRef.current && finalText.trim().length > 2) {
                   void executeCallTurn({ transcript: finalText.trim() })
                 }
               }, 500)
@@ -559,7 +649,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           }
           rec.onend = () => {
             listeningRef.current = false
-            if (mounted && !mutedRef.current) {
+            if (mounted && lifecycle === lifecycleRef.current && !mutedRef.current) {
               try { rec.start() } catch {}
             }
           }
@@ -568,7 +658,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         }
 
         setTimeout(() => {
-          if (!mounted) return
+          if (!mounted || lifecycle !== lifecycleRef.current) return
           const greeting =
             callMode === "video"
               ? config?.voiceLanguage === "bn" || config?.voiceLanguage === "mixed"
@@ -582,7 +672,8 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           void speak(greeting)
         }, 650)
       } catch (e: any) {
-        if (!mounted) return
+        if (!mounted || lifecycle !== lifecycleRef.current) return
+        releaseCallResources()
         setError(e.message || "Microphone/camera access or call session setup failed")
         setState("error")
       }
@@ -599,18 +690,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
 
     return () => {
       mounted = false
-      listeningRef.current = false
-      turnAbortRef.current?.abort()
-      try { mediaRecorderRef.current?.stop() } catch {}
-      try { recognitionRef.current?.stop() } catch {}
-      stopAudioPlayback()
-      streamRef.current?.getTracks().forEach((t) => t.stop())
-      streamRef.current = null
-      const sid = sessionIdRef.current
-      sessionIdRef.current = null
-      if (sid) {
-        fetch(`/api/jara/call/${encodeURIComponent(sid)}`, { method: "DELETE" }).catch(() => {})
-      }
+      releaseCallResources()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceReady])
@@ -651,6 +731,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         ? new MediaRecorder(audioOnlyStream, { mimeType: preferredMime })
         : new MediaRecorder(audioOnlyStream)
       recordedChunksRef.current = []
+      const lifecycle = lifecycleRef.current
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data)
       }
@@ -658,7 +739,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
         setRecordingTurn(false)
         const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || "audio/webm" })
         recordedChunksRef.current = []
-        if (blob.size > 200) {
+        if (lifecycle === lifecycleRef.current && blob.size > 200) {
           void executeCallTurn({ audioBlob: blob })
         }
       }
@@ -773,24 +854,18 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
 
   const handleEnd = useCallback(() => {
     setState("ended")
-    turnAbortRef.current?.abort()
-    try { mediaRecorderRef.current?.stop() } catch {}
-    try { recognitionRef.current?.stop() } catch {}
-    stopAudioPlayback()
-    streamRef.current?.getTracks().forEach((t) => t.stop())
-    const sid = sessionIdRef.current
-    sessionIdRef.current = null
-    if (sid) {
-      fetch(`/api/jara/call/${encodeURIComponent(sid)}`, { method: "DELETE" }).catch(() => {})
-    }
+    releaseCallResources()
     onEnd()
-  }, [onEnd, stopAudioPlayback])
+  }, [onEnd, releaseCallResources])
 
   if (state === "idle") {
     return (
       <div className="flex flex-col items-center justify-center py-6 px-6 gap-4 text-center h-full overflow-auto">
         {humanRendererStatus === "fallback" ? (
-          <JaraOfficeAvatar mood="idle" framing="full-body" size="sm" />
+          <div className="flex flex-col items-center gap-1">
+            <JaraOfficeAvatar mood="idle" framing="full-body" size="sm" />
+            <span className="text-xs text-amber-700 dark:text-amber-300">SVG office avatar — 3D renderer unavailable on this device</span>
+          </div>
         ) : (
           <JaraHumanAvatar mood="idle" size="sm" onRendererStatus={setHumanRendererStatus} />
         )}
@@ -819,7 +894,7 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
             size="sm"
             variant={callMode === "video" ? "default" : "outline"}
             className={callMode === "video" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}
-            onClick={() => { setCallMode("video"); setCameraOn(true); setPresentationGuide(true); setVisionConsent(true) }}
+            onClick={() => { setCallMode("video"); setCameraOn(true); setPresentationGuide(true) }}
           >
             <Video className="w-3.5 h-3.5 mr-1.5" /> Office Video Presentation
           </Button>

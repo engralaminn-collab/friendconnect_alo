@@ -16,8 +16,8 @@
  *      joins a call it was not invited into by a member who could already
  *      message it, and never reads or speaks in rooms it is not part of.
  *
- * Least privilege for the minted credential: publish-only, one room, 1h TTL,
- * no data-channel access. The room itself is created idempotently (same as the
+ * The minted credential can publish and subscribe in one room for 1h,
+ * with no data-channel access. Subscription is not participant consent. The room itself is created idempotently (same as the
  * user-facing group-call route); failures there are non-fatal because LiveKit
  * auto-creates rooms on first join in default configurations.
  */
@@ -104,8 +104,8 @@ export async function POST(req: NextRequest) {
       // listParticipants may fail on older SFUs or without room-service perms;
       // the SFU's duplicate-identity handling is the backstop, so proceed.
     }
-    // Listening is an explicit, audited grant: JARA hears the room so she can
-    // take voice turns. She still never publishes data messages.
+    // Subscription is a capability grant, not evidence that participants
+    // consented or that the presenting device has actually enabled listening.
     const token = await mintJaraParticipantToken({ apiKey, apiSecret, roomName, identity: JARA_ID, canListen: true })
     return { alreadyInCall: false as const, token }
   }
@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
       authorizationResult: 'allowed',
       ...requestMeta(req),
     }).catch(() => {})
-    return json({ token: outcome.token, url: wsUrl, roomName, identity: JARA_ID, isAI: true, name: 'Jara · AI Assistant', listening: true })
+    return json({ token: outcome.token, url: wsUrl, roomName, identity: JARA_ID, isAI: true, name: 'Jara · AI Assistant', listening: false, canSubscribe: true })
   } catch (error) {
     return handleRouteError(error, 'POST /api/livekit/jara-participant (token mint)')
   }

@@ -2,6 +2,11 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // This opt-in applies to the disposable development preview only; production
+  // framing/security headers and allowed origins remain unchanged.
+  ...(process.env.NODE_ENV === "development" && process.env.ALLOW_FRAME_PREVIEW === "true"
+    ? { allowedDevOrigins: ["*.e2b.app", "127.0.0.1"] }
+    : {}),
   typescript: {
     // A type error is a build failure. Never flip this to true.
     ignoreBuildErrors: false,
