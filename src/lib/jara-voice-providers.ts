@@ -37,7 +37,7 @@ export interface VoiceProviderProbe {
     endpoint: string | null
   }
   tts: {
-    provider: 'piper' | 'openai-compatible' | 'browser-fallback'
+    provider: 'piper' | 'openai-compatible' | 'browser-fallback' | 'mynah-realtime'
     configured: boolean
     local: boolean
     endpoint: string | null
@@ -58,7 +58,7 @@ export interface SttResult {
 export interface TtsResult {
   audio: Buffer | null
   mimeType: string
-  provider: 'piper' | 'openai-compatible' | 'browser-fallback'
+  provider: 'piper' | 'openai-compatible' | 'browser-fallback' | 'mynah-realtime'
   local: boolean
   firstAudioMs: number
   configured: boolean

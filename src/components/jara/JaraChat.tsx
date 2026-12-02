@@ -6,7 +6,9 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Send, Phone, Video, Settings, Bot, Loader2, Eye, CalendarPlus, X, Upload, MessageSquareText, Terminal } from "lucide-react"
 import { JaraAvatar } from "./JaraAvatar"
+import { JaraMynahAvatar } from "./JaraMynahAvatar"
 import { JaraVoiceCall } from "./JaraVoiceCall"
+import { useJaraMynah } from "@/hooks/useJaraMynah"
 import { toast } from "sonner"
 
 type ChatMsg = { role: "user" | "assistant"; content: string; meta?: any }
@@ -35,6 +37,11 @@ export function JaraChat({ config, currentUser, initialCallMode = null, onClearI
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [statusSummary, setStatusSummary] = useState<any>(null)
+  // Optional photoreal avatar provider (Mynah sidecar). `null` config means the
+  // built-in 3D avatar strip below stays exactly as it was.
+  const mynah = useJaraMynah()
+  const [mynahStatus, setMynahStatus] = useState<"connecting" | "live" | "fallback">("connecting")
+  const [mynahNote, setMynahNote] = useState<string | null>(null)
   const [meetingStudioOpen, setMeetingStudioOpen] = useState(false)
   const [meetingSaving, setMeetingSaving] = useState(false)
   const [uploading, setUploading] = useState<string | null>(null)
@@ -315,16 +322,42 @@ export function JaraChat({ config, currentUser, initialCallMode = null, onClearI
       )}
 
       {/* Avatar strip */}
-      <div className="shrink-0 flex justify-center py-3 border-b bg-muted/20">
-        <JaraAvatar
-          face={config?.face || "friendly"}
-          background={config?.background || "gradient-emerald"}
-          theme={config?.theme || "light"}
-          mood={loading ? "thinking" : "idle"}
-          size={96}
-          clothing={config?.clothing || null}
-          colors={(() => { try { return config?.colors ? JSON.parse(typeof config.colors === "string" ? config.colors : JSON.stringify(config.colors)) : null } catch { return null } })()}
-        />
+      <div className="shrink-0 flex flex-col items-center justify-center gap-1 py-3 border-b bg-muted/20">
+        {mynah.config ? (
+          <>
+            <JaraMynahAvatar
+              endpoint={mynah.config.endpoint}
+              slug={mynah.config.slug}
+              token={mynah.config.token}
+              muteRemoteAudio={mynah.config.muteRemoteAudio}
+              chroma={mynah.config.chroma}
+              backgroundUrl={mynah.config.backgroundUrl}
+              requestMic={mynah.config.requestMic}
+              className="h-[96px] w-[96px]"
+              onStatus={(next, detail) => {
+                setMynahStatus(next)
+                if (next === "fallback") setMynahNote(detail || "Mynah avatar unavailable")
+              }}
+            />
+            {mynahNote && (
+              <span className="text-[10px] text-amber-700 dark:text-amber-300">
+                Mynah unavailable ({mynahNote}) — showing the built-in avatar.
+              </span>
+            )}
+          </>
+        ) : null}
+        {/* The built-in avatar is hidden only while Mynah is actually on screen. */}
+        {!(mynah.config && mynahStatus !== "fallback") && (
+          <JaraAvatar
+            face={config?.face || "friendly"}
+            background={config?.background || "gradient-emerald"}
+            theme={config?.theme || "light"}
+            mood={loading ? "thinking" : "idle"}
+            size={96}
+            clothing={config?.clothing || null}
+            colors={(() => { try { return config?.colors ? JSON.parse(typeof config.colors === "string" ? config.colors : JSON.stringify(config.colors)) : null } catch { return null } })()}
+          />
+        )}
       </div>
 
       {/* Compact status summary (Task 5) */}
@@ -336,6 +369,7 @@ export function JaraChat({ config, currentUser, initialCallMode = null, onClearI
           <span><b>Voice:</b> {statusSummary?.config?.voiceModel || config?.voiceModel || 'default'}</span>
           <span><b>Profile:</b> {statusSummary?.temporary?.active ? `Temporary active (${statusSummary.temporary.active.sessionId?.slice(0,8) || 'session'})` : statusSummary?.temporary?.pendingNextCall ? 'Temporary pending next call' : 'Default'}</span>
           <span><b>Renderer:</b> {statusSummary?.renderer?.label || 'Browser fallback (canvas/avatar preview only)'}</span>
+          <span><b>Avatar:</b> {statusSummary?.avatar?.label || (mynah.status === "ready" ? 'Mynah realtime avatar (connecting…)' : 'Built-in 3D avatar')}</span>
         </div>
       </div>
 

@@ -11,6 +11,7 @@ import {
 import { JaraAvatar } from "./JaraAvatar"
 import { JaraOfficeAvatar } from "./JaraOfficeAvatar"
 import { JaraHumanAvatar } from "./JaraHumanAvatar"
+import { useJaraMynah } from "@/hooks/useJaraMynah"
 import { toast } from "sonner"
 
 type CallState = "idle" | "requesting" | "active" | "reconnecting" | "ended" | "error"
@@ -84,6 +85,9 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
   } | null>(null)
   const [connectionWarning, setConnectionWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Optional photoreal provider. With no Mynah deployment this stays null and
+  // every avatar branch below behaves exactly as before.
+  const mynah = useJaraMynah()
 
   const sessionIdRef = useRef<string | null>(null)
   const lifecycleRef = useRef(0)
@@ -485,7 +489,11 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
           audioMimeType: finalPayload.audioMimeType || undefined,
         })
         onTranscript?.(reply, false)
-        await speak(reply, finalPayload.audioBase64, finalPayload.audioMimeType)
+        // Mynah owns speech for this turn: the realtime avatar already speaks on
+        // its own audio track, so playing a second copy would double the reply.
+        if (finalPayload.ttsProvider !== "mynah-realtime") {
+          await speak(reply, finalPayload.audioBase64, finalPayload.audioMimeType)
+        }
       } catch (e: any) {
         if (abort.signal.aborted || e?.name === "AbortError") return
         setJaraMood("idle")
@@ -1021,7 +1029,11 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
             </span>
           )}
           <span className="px-2 py-0.5 rounded-full bg-white/10">
-            Avatar: {humanRendererStatus === "3d" ? "3D Human (WebGL)" : humanRendererStatus === "loading" ? "3D loading…" : "SVG fallback"}
+            {mynah.config ? (
+              humanRendererStatus === "fallback" ? "Mynah unavailable · built-in fallback" : "Mynah realtime (photoreal)"
+            ) : (
+              <>Avatar: {humanRendererStatus === "3d" ? "3D Human (WebGL)" : humanRendererStatus === "loading" ? "3D loading…" : "SVG fallback"}</>
+            )}
           </span>
         </div>
         {lastTurnMetrics && (
@@ -1086,6 +1098,20 @@ export function JaraVoiceCall({ config, initialMode = "audio", onEnd, onTranscri
                 size={cameraOn ? "md" : "lg"}
                 lowResource={lowResourceAvatar}
                 onRendererStatus={setHumanRendererStatus}
+                provider={mynah.config ? "mynah" : "local"}
+                mynah={
+                  mynah.config
+                    ? {
+                        endpoint: mynah.config.endpoint,
+                        slug: mynah.config.slug,
+                        token: mynah.config.token,
+                        muteRemoteAudio: mynah.config.muteRemoteAudio,
+                        chroma: mynah.config.chroma,
+                        backgroundUrl: mynah.config.backgroundUrl,
+                        requestMic: mynah.config.requestMic,
+                      }
+                    : null
+                }
               />
             )}
             <div className="flex items-center gap-2">
