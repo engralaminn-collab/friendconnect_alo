@@ -169,3 +169,51 @@ Deployment to the confirmed target, and the access it requires:
 ## License
 
 Private. All rights reserved.
+
+### Internal realtime and Jara secrets
+
+The Socket.IO process sends `POST /api/jara/respond` to `APP_INTERNAL_URL`
+(default `http://127.0.0.1:$PORT`) with `x-internal-secret` after storing a
+Jara-addressed socket message. The Next.js route authenticates the callback;
+Next.js also uses the same secret when calling the socket server's
+`/internal/emit`. Resolution on both sides is `SOCKET_INTERNAL_SECRET`, then
+`NEXTAUTH_SECRET`, then a development-only built-in fallback. Production has no
+built-in fallback: a missing or mismatched secret rejects internal requests.
+Configure the **same effective value** in both processes, and propagate it to
+all replicas. `npm run dev:all` passes its parent environment to its children;
+setting a variable in only one service will not configure the other. Do not
+commit real secrets. Socket-to-Jara callbacks are best effort: the stored message
+can survive even if the callback fails.
+
+### Development gateway and preview hosts
+
+`npm run dev:all` exposes the gateway on `PORT` (default 3000); the browser
+should use that gateway, not the internal Next port 3001 or socket port 3003.
+The gateway binds to `0.0.0.0`, so a hosted preview should open the preview URL
+for the gateway port rather than `localhost` in the browser. `PORT`,
+`NEXT_INTERNAL_PORT`, `SOCKET_PORT`, `APP_INTERNAL_URL`, and
+`SOCKET_INTERNAL_URL` can be overridden for local service routing. In production
+Socket.IO checks `APP_ORIGIN` (or `NEXTAUTH_URL`) against the browser origin;
+configure it to the actual public origin, including scheme and port. Do not use
+a broad development origin policy in production.
+
+The local TURN helper is optional: without `node-turn` it exits successfully in
+STUN-only mode, so a passing gateway smoke test does not establish that relay
+calls work. The disposable preview smoke test is
+`node --test tests/integration/dev-preview-smoke.test.cjs`.
+
+Broadcast send responses include `sent`, `denied`, `failed`, `total`, and
+`partial`. A failure can occur after some messages have been saved. Broadcasts
+currently have no idempotency key: retrying a partial batch may duplicate
+messages already sent, so callers should not blindly retry the whole batch.
+
+New profile-photo URLs must be owned `/api/files/<id>` paths or HTTPS URLs
+without credentials or obvious local/private literal hosts. Existing stored
+legacy URLs are left unchanged and may be resubmitted unchanged; users should
+replace insecure or third-party avatars with owned uploads when convenient.
+Avatars are browser-loaded rather than server-fetched: external image hosts can
+still observe viewer IPs and request timing, DNS and redirects can resolve to
+private hosts, and CSP permits HTTPS image hosts. The shared avatar component
+suppresses the HTTP referrer but does not eliminate tracking. This syntactic
+check is **not** authorization for server-side fetching; use the pinned
+outbound URL validation for any future server-side fetch.

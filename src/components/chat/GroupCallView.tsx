@@ -70,6 +70,7 @@ export function GroupCallView({
   const [camOn, setCamOn] = useState(callType === "video")
   const [tiles, setTiles] = useState<RemoteTileInfo[]>([])
   const [roomName, setRoomName] = useState<string | null>(null)
+  const [audioBlocked, setAudioBlocked] = useState(false)
 
   const roomRef = useRef<any>(null)
   const videoHostRef = useRef<HTMLDivElement>(null)
@@ -77,11 +78,16 @@ export function GroupCallView({
   const videoElementsRef = useRef<Map<string, HTMLElement>>(new Map())
   const mediaElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map())
   const mountedRef = useRef(true)
+  const joinGenerationRef = useRef(0)
+  const joinAbortRef = useRef<AbortController | null>(null)
 
   const cleanupRoom = useCallback(async () => {
+    mountedRef.current = false
+    joinGenerationRef.current += 1
+    joinAbortRef.current?.abort()
+    joinAbortRef.current = null
     const room = roomRef.current
     roomRef.current = null
-    mountedRef.current = false
     // Drop all attached media elements
     for (const el of videoElementsRef.current.values()) el.remove()
     videoElementsRef.current.clear()
@@ -120,15 +126,35 @@ export function GroupCallView({
   }, [])
 
   const join = useCallback(async () => {
+    // Invalidate old retries and permission requests; a late response must not
+    // open a room or publish a microphone after the user leaves.
+    const generation = ++joinGenerationRef.current
+    joinAbortRef.current?.abort()
+    const controller = new AbortController()
+    joinAbortRef.current = controller
+    const isCurrent = () => mountedRef.current && generation === joinGenerationRef.current && !controller.signal.aborted
+    const previous = roomRef.current
+    roomRef.current = null
+    if (previous) {
+      try { previous.removeAllListeners?.(); await previous.disconnect?.() } catch { /* already gone */ }
+    }
+    if (!isCurrent()) return
+    for (const el of videoElementsRef.current.values()) el.remove()
+    videoElementsRef.current.clear()
+    for (const el of mediaElementsRef.current.values()) el.remove()
+    mediaElementsRef.current.clear()
     setStatus("joining")
     setMessage("Requesting group call room…")
+    let createdRoom: any = null
     try {
       const callRes = await fetch("/api/calls/group", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversationId, action: "start" }),
+        signal: controller.signal,
       })
       const callBody = await callRes.json().catch(() => ({}))
+      if (!isCurrent()) return
       if (callRes.status === 503) {
         setStatus("unconfigured")
         setMessage(
@@ -146,10 +172,13 @@ export function GroupCallView({
       setRoomName(rn)
 
       const { Room, RoomEvent, Track } = await import("livekit-client")
+      if (!isCurrent()) return
       const room = new Room({ adaptiveStream: true, dynacast: true })
+      createdRoom = room
       roomRef.current = room
 
       const attachMedia = (track: any, participant: any) => {
+        if (!isCurrent()) return
         const sid = track?.sid ?? `${participant?.identity}:${Math.random().toString(36).slice(2)}`
         if (track.kind === Track.Kind.Video) {
           const el = track.attach() as HTMLVideoElement
@@ -172,17 +201,19 @@ export function GroupCallView({
           videoElementsRef.current.set(sid, wrap)
         } else if (track.kind === Track.Kind.Audio) {
           const el = track.attach() as HTMLMediaElement
+          el.dataset.participantIdentity = String(participant?.identity ?? "")
           el.autoplay = true
           ;(el as HTMLAudioElement).setAttribute?.("playsinline", "true")
           audioHostRef.current?.appendChild(el)
           ;(el as HTMLAudioElement).play?.().catch(() => {
-            /* autoplay policy — the next user gesture will start it */
+            if (isCurrent()) setAudioBlocked(true)
           })
           mediaElementsRef.current.set(sid, el)
         }
         syncTiles()
       }
       const detachMedia = (track: any) => {
+        if (!isCurrent()) return
         const sid = track?.sid
         const v = sid ? videoElementsRef.current.get(sid) : undefined
         if (v) {
@@ -199,7 +230,10 @@ export function GroupCallView({
 
       room.on(RoomEvent.TrackSubscribed, attachMedia)
       room.on(RoomEvent.TrackUnsubscribed, detachMedia)
-      room.on(RoomEvent.ParticipantConnected, syncTiles)
+      room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+        if (isCurrent()) setAudioBlocked(!room.canPlaybackAudio)
+      })
+      room.on(RoomEvent.ParticipantConnected, () => { if (isCurrent()) syncTiles() })
       room.on(RoomEvent.ParticipantDisconnected, (p: any) => {
         // Detach everything belonging to this participant
         for (const pub of p?.trackPublications?.values?.() ?? []) {
@@ -208,23 +242,29 @@ export function GroupCallView({
         syncTiles()
       })
       room.on(RoomEvent.Disconnected, () => {
-        if (mountedRef.current) {
+        if (isCurrent()) {
           setStatus("error")
           setMessage("Disconnected from the room")
         }
       })
 
       await room.connect(url, token, { autoSubscribe: true })
-      if (!mountedRef.current) {
-        room.disconnect()
+      if (!isCurrent()) {
+        await room.disconnect()
         return
       }
 
       // Publish local media. Failures degrade to listen-only rather than blocking the call.
       try {
         await room.localParticipant.setMicrophoneEnabled(true)
+        if (!isCurrent()) {
+          await room.localParticipant.setMicrophoneEnabled(false).catch(() => {})
+          await room.disconnect()
+          return
+        }
         setMicOn(true)
       } catch (err) {
+        if (!isCurrent()) { await room.disconnect(); return }
         console.warn("[group-call] microphone unavailable", err)
         setMicOn(false)
         toast.warning("Microphone unavailable — you joined listen-only")
@@ -232,8 +272,14 @@ export function GroupCallView({
       if (callType === "video") {
         try {
           await room.localParticipant.setCameraEnabled(true)
+          if (!isCurrent()) {
+            await room.localParticipant.setCameraEnabled(false).catch(() => {})
+            await room.disconnect()
+            return
+          }
           setCamOn(true)
         } catch (err) {
+          if (!isCurrent()) { await room.disconnect(); return }
           console.warn("[group-call] camera unavailable", err)
           setCamOn(false)
           toast.warning("Camera unavailable — joined with audio only")
@@ -246,6 +292,11 @@ export function GroupCallView({
       setMessage("Connected")
       syncTiles()
     } catch (err) {
+      if (createdRoom) {
+        try { createdRoom.removeAllListeners(); await createdRoom.disconnect() } catch { /* already gone */ }
+        if (roomRef.current === createdRoom) roomRef.current = null
+      }
+      if (!isCurrent()) return
       setStatus("error")
       setMessage(err instanceof Error ? err.message : "Network error joining group call")
     }
@@ -283,6 +334,17 @@ export function GroupCallView({
       toast.error(err instanceof Error ? err.message : "Could not toggle camera")
     }
   }, [camOn])
+
+  const enableAudio = useCallback(async () => {
+    try {
+      await roomRef.current?.startAudio?.()
+      await Promise.all(Array.from(mediaElementsRef.current.values()).map((el) => el.play()))
+      setAudioBlocked(false)
+    } catch {
+      setAudioBlocked(true)
+      toast.error("Your browser blocked call audio. Tap Enable call audio and check your device settings.")
+    }
+  }, [])
 
   const leave = useCallback(async () => {
     await cleanupRoom()
@@ -345,7 +407,7 @@ export function GroupCallView({
             )}
             {status === "ready" && tiles.some((t) => t.isAI) && (
               <p className="text-[10px] text-emerald-400/80 w-full text-center">
-                <Sparkles className="inline w-3 h-3" /> “Jara · AI Assistant” is an AI participant. Everyone in the call can hear and see her.
+                <Sparkles className="inline w-3 h-3" /> “Jara · AI Assistant” is an AI participant. When listening is enabled, call speech may be transcribed by the configured service.
               </p>
             )}
           </div>
@@ -354,6 +416,11 @@ export function GroupCallView({
         </>
       )}
 
+      {status === "ready" && audioBlocked && (
+        <Button type="button" variant="secondary" size="sm" onClick={enableAudio}>
+          Enable call audio
+        </Button>
+      )}
       {/* Controls */}
       <div className="flex items-center gap-4 pb-1">
         <Button
@@ -362,6 +429,7 @@ export function GroupCallView({
           className="rounded-full w-14 h-14 p-0"
           onClick={toggleMic}
           title={micOn ? "Mute" : "Unmute"}
+          aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
           disabled={status !== "ready"}
         >
           {micOn ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
@@ -373,12 +441,13 @@ export function GroupCallView({
             className="rounded-full w-14 h-14 p-0"
             onClick={toggleCam}
             title={camOn ? "Camera off" : "Camera on"}
+            aria-label={camOn ? "Turn camera off" : "Turn camera on"}
             disabled={status !== "ready"}
           >
             {camOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
           </Button>
         )}
-        <Button variant="destructive" size="lg" className="rounded-full w-14 h-14 p-0" onClick={leave} title="Leave group call">
+        <Button variant="destructive" size="lg" className="rounded-full w-14 h-14 p-0" onClick={leave} title="Leave group call" aria-label="Leave group call">
           <PhoneOff className="w-5 h-5" />
         </Button>
       </div>

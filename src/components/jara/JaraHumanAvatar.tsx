@@ -29,6 +29,7 @@ import { useEffect, useRef, useState } from "react"
 import * as THREE from "three"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js"
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 import {
   blinkAmount,
@@ -162,7 +163,6 @@ export function JaraHumanAvatar({
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.05
     mount.appendChild(renderer.domElement)
-    onCanvasRef.current?.(renderer.domElement)
 
     const scene = new THREE.Scene()
 
@@ -192,7 +192,8 @@ export function JaraHumanAvatar({
     let headRoot: THREE.Object3D | null = null
     let morphIndex: Record<string, number> = {}
     let smoothed = 0
-    let nextBlinkAt = performance.now() + nextBlinkDelayMs()
+    // Animation time is relative to startedAt, not the page's absolute clock.
+    let nextBlinkAt = nextBlinkDelayMs()
     let blinkStartedAt = -1
 
     const applyMorph = (name: string, value: number) => {
@@ -215,6 +216,7 @@ export function JaraHumanAvatar({
 
     const gltfLoader = new GLTFLoader()
     gltfLoader.setKTX2Loader(ktx2Loader)
+    gltfLoader.setMeshoptDecoder(MeshoptDecoder)
 
     const startedAt = performance.now()
     gltfLoader.load(
@@ -230,23 +232,35 @@ export function JaraHumanAvatar({
             headMesh = mesh
           }
         })
-        if (headMesh && headMesh.morphTargetDictionary) {
-          morphIndex = { ...headMesh.morphTargetDictionary }
+        if (!headMesh || !headMesh.morphTargetDictionary) {
+          disposed = true
+          cancelAnimationFrame(raf)
+          onCanvasRef.current?.(null)
+          setStatus("fallback")
+          return
         }
-        // Do not play the baked camera-take clip embedded in the asset — we drive weights ourselves.
+        morphIndex = { ...headMesh.morphTargetDictionary }
+        // Only expose a canvas after a valid head has loaded and been rendered;
+        // otherwise the publisher could claim an empty pre-load frame as Jara.
+        renderFrame(staticFrame ? 0 : performance.now() - startedAt)
+        onCanvasRef.current?.(renderer?.domElement ?? null)
         setStatus("3d")
-        if (staticFrame) renderFrame(0)
       },
       undefined,
       () => {
-        if (!disposed) setStatus("fallback")
+        if (!disposed) {
+          disposed = true
+          cancelAnimationFrame(raf)
+          onCanvasRef.current?.(null)
+          setStatus("fallback")
+        }
       },
     )
 
     const renderFrame = (tMs: number) => {
       if (!renderer) return
       const t = tMs / 1000
-      const level = smoothLevel(smoothed, moodRef.current === "speaking" ? levelRef.current : levelRef.current)
+      const level = smoothLevel(smoothed, moodRef.current === "speaking" ? levelRef.current : 0)
       smoothed = level
 
       // Pseudo-phoneme visemes from the (smoothed) amplitude envelope.
@@ -380,6 +394,7 @@ export function JaraHumanAvatar({
         className={`flex flex-col items-center justify-center rounded-2xl border border-amber-400/30 bg-zinc-900/80 text-center px-4 ${className}`}
         style={{ width: box.w, height: box.h }}
         role="img"
+        data-renderer-status="fallback"
         aria-label="Jara AI avatar — 3D renderer unavailable on this device"
       >
         <div className="text-amber-300 text-xs font-semibold uppercase tracking-wide">Jara · AI Assistant</div>
@@ -396,6 +411,7 @@ export function JaraHumanAvatar({
       className={`relative rounded-2xl overflow-hidden bg-gradient-to-b from-zinc-800 via-zinc-900 to-black ${className}`}
       style={{ width: box.w, height: box.h }}
       role="img"
+      data-renderer-status={status}
       aria-label="Jara — AI digital human assistant (real-time 3D renderer)"
     >
       <div ref={mountRef} className="absolute inset-0" />

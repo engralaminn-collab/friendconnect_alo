@@ -58,7 +58,7 @@ See [JARA_AI_MODELS.md](./JARA_AI_MODELS.md) for the broader ALO Labs/Jara open-
 |---------|------|---------|------|-------------|---------------|
 | **talking-avatar** | https://github.com/InterviewFlowAI/talking-avatar | MIT | 2D canvas + audio viseme | Last commit 2024, 200 stars | Evaluated — simple, but limited |
 | **talkinghead** | https://github.com/met4citizen/talkinghead | MIT | Three.js 3D avatar, lip-sync, blink, morphs | Active, 1k+ stars | **Recommended for 3D** — self-hosted, browser-based, free |
-| **mynah** | https://github.com/honwee/mynah | MIT | Simple 2D avatar | Low activity | Evaluated — too minimal |
+| **mynah** | https://github.com/honwee/mynah | Apache-2.0 (code; model and service terms separate) | Real-time WebRTC avatar pipeline with separate workers | See upstream repository | Candidate for a separately deployed, governed bridge; not integrated or benchmarked |
 | **Open-ai-video-chat** | https://github.com/pinnacleadvisors/Open-ai-video-chat | MIT | Full video chat | Low activity | Evaluated — heavyweight |
 
 **Jara implementation (updated 2026-12-01):** Real-time 3D human face renderer — three.js (`three@^0.187`) + WebGL, loading `public/avatar/facecap.glb` (52 ARKit-style blendshapes; see `public/avatar/NOTICE.md`). Amplitude-driven lip sync via the deterministic, unit-tested `src/lib/jara-lipsync.ts`. Default in the call stage; SVG office avatar remains only as a labeled fallback. TalkingHead (MIT) was evaluated and NOT vendored — its runtime expectations exceed our single-mesh need; if adopted later it is a drop-in behind the same component contract. No D-ID / HeyGen / paid avatar service is used or required.
@@ -67,7 +67,7 @@ See [JARA_AI_MODELS.md](./JARA_AI_MODELS.md) for the broader ALO Labs/Jara open-
 
 | Project | License | Use case | Decision |
 |---------|---------|----------|----------|
-| LiveKit (https://github.com/livekit/livekit) | Apache-2.0 | SFU for group calls | Evaluated — recommended if WebRTC mesh fails at scale. Current WebRTC (socket.io signaling + STUN/TURN) is retained for 1:1 and small groups to avoid dual infra. |
+| LiveKit (https://github.com/livekit/livekit) | Apache-2.0 | SFU for group calls | Implemented group-call transport when configured; separate WebRTC P2P retained for 1:1 calls. Deployment and real-device verification required. |
 | LiveKit Agents (https://github.com/livekit/agents) | Apache-2.0 | AI voice agents | Evaluated — optional future for Jara voice room (STT→LLM→TTS pipeline). Current is browser-direct. |
 | Pipecat (https://github.com/pipecat-ai/pipecat) | BSD-2 | Voice pipeline orchestration | Evaluated — optional future. |
 | coturn (https://github.com/coturn/coturn) | BSD-3 | TURN relay | Active — already documented in coturn/ folder; install script ready. |

@@ -17,6 +17,9 @@ test('every response carries the application security headers', async () => {
   assert.equal(res.headers.get('x-frame-options'), 'DENY')
   assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin')
   assert.match(res.headers.get('content-security-policy') || '', /frame-ancestors 'none'/)
+  assert.match(res.headers.get('content-security-policy') || '', /worker-src 'self' blob:/)
+  assert.match(res.headers.get('content-security-policy') || '', /media-src 'self' blob: data:/)
+  assert.match(res.headers.get('content-security-policy') || '', /script-src 'self' 'unsafe-inline' 'unsafe-eval'/)
   assert.match(res.headers.get('permissions-policy') || '', /camera=\(self\)/)
 })
 

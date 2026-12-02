@@ -188,11 +188,28 @@ test('voice-turn enforces auth/membership and reports ASR-unconfigured honestly;
   })
   assert.equal(stranger.status, 403)
 
-  // 4) Member, no ASR configured -> 503 with configured:false (never fabricated text)
+  // A member cannot send audio to Jara for a conversation she has not joined.
+  const notInvited = await fetch(`${base}/api/jara/voice-turn`, {
+    method: 'POST', headers: { cookie: cookieHeader(alice.jar) }, body: voiceTurnForm(conv.id),
+  })
+  assert.equal(notInvited.status, 409)
+
+  // Create a real direct conversation with the permanent Jara identity.
+  const jaraConvRes = await fetch(`${base}/api/conversations`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: cookieHeader(alice.jar) },
+    body: JSON.stringify({ type: 'direct', memberIds: ['jara-ai-system-001'] }),
+  })
+  const jaraConvText = await jaraConvRes.text()
+  assert.ok([200, 201].includes(jaraConvRes.status), jaraConvText)
+  const jaraConv = JSON.parse(jaraConvText).conversation
+  assert.ok(jaraConv?.id)
+
+  // 4) Member and Jara invited, no ASR configured -> 503, never fabricated text.
   const member = await fetch(`${base}/api/jara/voice-turn`, {
     method: 'POST',
     headers: { cookie: cookieHeader(alice.jar) },
-    body: voiceTurnForm(conv.id),
+    body: voiceTurnForm(jaraConv.id),
   })
   const memberText = await member.text()
   assert.equal(member.status, 503, memberText)
@@ -210,7 +227,7 @@ test('voice-turn enforces auth/membership and reports ASR-unconfigured honestly;
 
   // 6) Missing audio file -> 400
   const noAudio = new FormData()
-  noAudio.append('conversationId', conv.id)
+  noAudio.append('conversationId', jaraConv.id)
   const missingAudio = await fetch(`${base}/api/jara/voice-turn`, {
     method: 'POST',
     headers: { cookie: cookieHeader(alice.jar) },

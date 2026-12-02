@@ -384,3 +384,16 @@ export function createPinnedHttpsAgent(
     },
   })
 }
+
+/**
+ * Policy for newly selected browser-rendered avatars, not for server fetching.
+ * DNS isn't resolved here: a browser may resolve a host differently or follow a
+ * redirect. Server-side consumers must instead use pinned outbound validation.
+ * Existing stored URLs are not changed by this function or migrated implicitly.
+ */
+export async function isAllowedNewAvatarUrl(raw: string | null | undefined): Promise<boolean> {
+  if (raw === null || raw === undefined || raw === '') return true
+  if (/^\/api\/files\/[A-Za-z0-9_-]{1,128}$/.test(raw)) return true
+  if (raw.length > 500 || raw !== raw.trim()) return false
+  return (await validateExternalUrl(raw, { requireHttps: true, resolveDns: false })).ok
+}

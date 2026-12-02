@@ -2,18 +2,8 @@ import { NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/session"
 import { db } from "@/lib/db"
 import { revokeProfilePublicGrants } from "@/lib/file-access"
+import { isAllowedNewAvatarUrl } from "@/lib/url-safety"
 import { z } from "zod"
-
-function isSafeAvatarUrl(val: string | null | undefined): boolean {
-  if (val === null || val === undefined || val === "") return true
-  if (val.startsWith("/api/files/")) return /^\/api\/files\/[a-f0-9]{24,48}$/i.test(val)
-  try {
-    const u = new URL(val)
-    return u.protocol === "https:" || u.protocol === "http:"
-  } catch {
-    return false
-  }
-}
 
 const ProfileSchema = z.object({
   name: z.string().min(2).max(60).optional(),
@@ -22,7 +12,6 @@ const ProfileSchema = z.object({
   avatarUrl: z
     .string()
     .max(500)
-    .refine((v) => isSafeAvatarUrl(v), "Invalid avatar URL")
     .nullable()
     .optional(),
 })
@@ -48,6 +37,10 @@ export async function PATCH(req: Request) {
   }
 
   const nextData = { ...parsed.data }
+  // Preserve an unchanged legacy URL while applying the new policy to changes.
+  if (nextData.avatarUrl !== undefined && nextData.avatarUrl !== u.avatarUrl && !(await isAllowedNewAvatarUrl(nextData.avatarUrl))) {
+    return NextResponse.json({ error: "Invalid avatar URL" }, { status: 400 })
+  }
   if (typeof nextData.avatarUrl === "string" && nextData.avatarUrl.startsWith("/api/files/")) {
     const ownedFile = await db.file.findFirst({
       where: { url: nextData.avatarUrl, ownerId: u.id },

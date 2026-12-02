@@ -28,6 +28,15 @@ export async function POST(req: NextRequest) {
   }
 
   const cap = getRendererCapability()
+  // Studio submissions rely on the worker contract accepting title and script;
+  // do not silently send them to a workflow backend that may ignore both.
+  if (body.expectedBackend === 'gpu_worker') {
+    if (!cap.gpuWorkerConfigured) return errorJson('A GPU worker accepting title and script is not configured', 503)
+    if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 120 ||
+        typeof body.script !== 'string' || !body.script.trim() || body.script.length > 4000) {
+      return errorJson('A title and script are required (maximum 120 and 4000 characters)', 400)
+    }
+  }
   if (cap.mode === 'browser_fallback') {
     return errorJson(
       'External GPU avatar / ComfyUI / RunningHub renderer is not configured. Browser fallback cannot render video jobs.',

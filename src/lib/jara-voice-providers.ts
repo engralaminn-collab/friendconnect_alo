@@ -217,6 +217,7 @@ export async function transcribeAudio(
   const controller = new AbortController()
   const onAbort = () => controller.abort()
   opts.signal?.addEventListener('abort', onAbort, { once: true })
+  if (opts.signal?.aborted) controller.abort()
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 20_000)
 
   try {
@@ -225,6 +226,9 @@ export async function transcribeAudio(
       headers,
       body: form,
       signal: controller.signal,
+      // A redirect can leave the privacy-approved endpoint, forwarding speech,
+      // text or credentials to another host. Never follow it implicitly.
+      redirect: 'error',
     })
     if (!res.ok) {
       throw new Error(`Whisper STT returned HTTP ${res.status}`)
@@ -323,6 +327,7 @@ export async function synthesizeSpeech(
   const controller = new AbortController()
   const onAbort = () => controller.abort()
   opts.signal?.addEventListener('abort', onAbort, { once: true })
+  if (opts.signal?.aborted) controller.abort()
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 20_000)
 
   try {
@@ -331,6 +336,9 @@ export async function synthesizeSpeech(
       headers,
       body,
       signal: controller.signal,
+      // A redirect can leave the privacy-approved endpoint, forwarding speech,
+      // text or credentials to another host. Never follow it implicitly.
+      redirect: 'error',
     })
     if (!res.ok) {
       throw new Error(`${isPiper ? 'Piper' : 'TTS'} returned HTTP ${res.status}`)

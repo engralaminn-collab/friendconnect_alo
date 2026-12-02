@@ -1,5 +1,8 @@
 # Deployment and Recovery
 
+> **Current status (2026-12-01):** This is a historical report; its former pass totals, browser/provider claims and deployment statements are not evidence for the current branch. See [current execution evidence](audit/FINAL_EXECUTION_2026-12-01.md) for verified results, denominators and blockers. Production was not deployed or backed up in this session; individual group voice consent remains unenforced.
+
+
 **Branch:** `arena/79557eff-friendconnect-alo` @ `8d4035b` → **latest `NEW` after 3-API-fix**  
 **Last verified:** 2026-11-23 11:02 UTC (PORT 3007, SQLite, 38/38 API PASS)  
 **Production deployment:** **BLOCKED — no production infrastructure available in sandbox** (see Section 11)  

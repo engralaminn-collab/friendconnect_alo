@@ -1,0 +1,34 @@
+# FreeSBC and related voice projects: technical adoption review
+
+Review date: 2026-12-01. The supplied user profile was listed twice; it is assessed once. The upstream README and documentation were inspected; the repositories were not installed, deployed or independently benchmarked. No third-party code was imported. Upstream statements about capacity, security and functionality are not independent verification.
+
+## What the links provide
+
+| Project | Revision inspected | Code license as upstream reports | Fit and limits |
+| --- | --- | --- | --- |
+| [FreeSBC](https://github.com/rasonyang/freesbc) | `a44eac719c89ae0c68e1c41172bbb33cec1d99d1` | Apache-2.0; review dependency licenses and required attribution before redistribution | A Go SIP edge proxy with SIP signaling, browser WebRTC/SRTP and RTP relay in front of a private FreeSWITCH/Asterisk switch. It is not a registrar, PBX, carrier, AI agent, LiveKit SFU, or a direct replacement for FriendConnect calls. |
+| [AI Native Call Center](https://github.com/rasonyang/ai-native-callcenter) | `8c9d6f09ffe2305b57d2acfff7424c10750e0255` | Apache-2.0 | Call-center application with FreeSWITCH, PostgreSQL, queues, AI-provider connection, transcript and recording storage. It is a separate application with its own auth/data model, not a drop-in feature or proof of consent. |
+| [Cascade realtime gateway](https://github.com/rasonyang/cascade-realtime-gateway) | `9a52b8264564f0876f7bef2f7a0dbc0b40fb63cd` | Apache-2.0 | Optional ASR → LLM → TTS WebSocket protocol gateway, not a SIP or WebRTC endpoint. Its documented static API-key auth is not tenant isolation, it serves plain WebSocket without in-process TLS, and it needs separately configured ASR, LLM and TTS providers. It cannot be safely exposed to browsers directly. |
+| [Web SIP Phone](https://github.com/rasonyang/web-sip-phone) | `0a6df3f97cb129db9dacab3704a96fe681e86644` | Apache-2.0 metadata; its SIP.js fork and dependencies have separate terms | Browser extension for a FreeSWITCH-controlled voice link, not a standalone softphone. Host-site provisioning and SIP credentials would need a security review; no extension was installed. |
+| [mlx-realtime](https://github.com/rasonyang/mlx-realtime) | `4d973d569005ec327daf58f048f2363ec1aecc6c` | Apache-2.0 code; models and vendored components have separate licenses | Local voice gateway oriented to Chinese/English on Apple Silicon, requiring separate model backends and substantial memory. No evidence here of Bengali quality or compatibility with the existing JARA path. |
+
+The broader [rasonyang repository list](https://github.com/rasonyang?tab=repositories) includes forks and unrelated projects with varying licenses; a user profile is not a single license grant. Evaluate the specific revision and its dependencies, models, trademarks and services before any use. The root Apache licenses allow commercial use subject to their terms, including applicable notices; this is not legal advice.
+
+## Important technical distinctions
+
+- FriendConnect's existing peer WebRTC calls and LiveKit group calls are internet calls between application participants, not PSTN calls. SMS gateway settings are not a voice trunk. The dashboard now states this explicitly and labels its direct-call history as such.
+- FreeSBC forwards registration to the switch; the switch owns the registrar, carrier accounts, dial plan and call control. Upstream describes PCMU, PCMA, Opus and telephone-event passthrough with **no transcoding**, and its WebRTC edge documentation describes voice codecs. Do not claim it provides JARA's AI video or a video conference without separately proving compatible video support. Preserve the existing LiveKit path for group video.
+- The documented public browser leg uses ICE-Lite, DTLS-SRTP and signaling over WS/WSS. Its documented switch-side example is plain SIP/UDP and RTP on a private network; this is not end-to-end encryption. TLS/WSS, segmentation and threat modeling must cover every hop. See upstream [edge documentation](https://github.com/rasonyang/freesbc/blob/a44eac719c89ae0c68e1c41172bbb33cec1d99d1/docs/edge.md).
+- Upstream explicitly says a shared single-IP socket trusts a switch identified by source IP and does not defend against forged switch traffic there. A separate private network/socket and strict ingress controls are necessary; per-IP rate limits and an SBC alone are not proof of security. Admin API/metrics belong on a restricted management network, never exposed as a browser proxy with shared privileged credentials.
+- FreeSBC memory state is not a distributed reservation or a failover guarantee. Carrier accounts, emergency calling requirements, country restrictions, caller-ID verification, phone-number ownership and costs are external concerns. Automated calling, retention and recordings require separate consent, disclosure and jurisdiction-specific controls.
+
+## Candidate integration boundary — not implemented
+
+1. On an isolated authorized test network, provision an SBC, private switch, test SIP endpoints and a dedicated test trunk or local test accounts. Do not connect to production or place real calls without authorization. Confirm server identity, secure signaling and media, supported codecs, network isolation, failover and call teardown using real media in both directions.
+2. Design an application-side telephone control service with authenticated per-user/tenant authorization, short-lived scoped credentials, phone-number and route allowlists, rate/concurrency/spend ceilings, anti-toll-fraud controls, idempotency, audited human approval and explicit AI/recording consent. Never put switch or gateway administrator credentials in browser code. Define inbound/outbound, hangup, retries, callbacks, retention and deletion before implementation.
+3. Treat AI as a separate, optional governed service: independently authenticate and isolate sessions, approve and disclose transcription/provider routing, prevent arbitrary tools or autonomous calls, manage interruption and late outputs, and verify actual provider/model licensing and voice quality. A static shared gateway key is insufficient for multi-tenant access.
+4. Only after approved deployment and verified media should the app expose a connected status. A configuration value, a 200/health response, upstream marketing or a mock does not establish working call setup, actual decoded audio, caller consent, safe billing, or browser-to-SIP interoperability.
+
+## Verification in this checkout
+
+No Go compiler, Docker, configured SIP switch, authorized trunk or compatible external voice worker was available in this sandbox. No SBC or call center was run, no external or production call was attempted, and no existing WebRTC/LiveKit or JARA voice pipeline was replaced. The dashboard change only clarifies present capabilities; it does not implement SIP or PSTN calling.

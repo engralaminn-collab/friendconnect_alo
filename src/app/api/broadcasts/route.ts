@@ -80,15 +80,36 @@ export async function POST(req: NextRequest) {
         include: { members: true },
       })
       if (!list || list.ownerId !== me.id) return errorJson('List not found', 404)
-      let sent = 0
-      for (const m of list.members) {
-        if (!(await canInteract(db, me.id, m.recipientId, 'messagePermission'))) continue
-        await db.message.create({
-          data: { senderId: me.id, receiverId: m.recipientId, content: normalized.content, type: 'text', status: 'SENT' },
-        })
-        sent++
+      // Membership can change after list creation (including through older
+      // versions). Enforce the same cap before any messages are written.
+      if (list.members.length === 0) return errorJson('At least one member required', 400)
+      if (list.members.length > MAX_BROADCAST_MEMBERS) {
+        return errorJson(`At most ${MAX_BROADCAST_MEMBERS} members allowed`, 400)
       }
-      return json({ ok: true, sent })
+      let sent = 0
+      let denied = 0
+      let failed = 0
+      const failures: Array<{ recipientId: string; reason: 'not_permitted' | 'delivery_failed' }> = []
+      for (const m of list.members) {
+        try {
+          if (!(await canInteract(db, me.id, m.recipientId, 'messagePermission'))) {
+            denied++
+            failures.push({ recipientId: m.recipientId, reason: 'not_permitted' })
+            continue
+          }
+          await db.message.create({
+            data: { senderId: me.id, receiverId: m.recipientId, content: normalized.content, type: 'text', status: 'SENT' },
+          })
+          sent++
+        } catch (error) {
+          // Report an incomplete batch without leaking recipient details or DB
+          // errors to the caller. Do not label an outage as a permission denial.
+          failed++
+          failures.push({ recipientId: m.recipientId, reason: 'delivery_failed' })
+          console.warn('[broadcasts] recipient delivery failed', error instanceof Error ? error.message : 'unknown error')
+        }
+      }
+      return json({ ok: denied === 0 && failed === 0, sent, denied, failed, total: list.members.length, partial: sent > 0 && (denied > 0 || failed > 0), failures })
     }
 
     return errorJson('Unknown action', 400)

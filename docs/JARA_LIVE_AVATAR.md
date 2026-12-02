@@ -1,5 +1,7 @@
 # Jara live avatar — status
 
+> **Follow-up, 2026-12-01:** Local Chromium now renders the bundled GLB, produces nontransparent canvas pixels and a live canvas-capture track (`tests/e2e/06-jara-consent.spec.ts`). The original loader was missing the Meshopt decoder and application CSP blocked the KTX2 blob worker; both are fixed in source. Model-load failure is explicitly labeled and group publishing falls back to audio only, not a fake video frame. This is a single-host software-rendered browser test, not a real-device, SFU or provider verification. **Deployment caveat:** `Caddyfile.production` still has a separate restrictive CSP without `worker-src 'self' blob:` and `data:` in `media-src` and can override or intersect with the app policy; it must be reviewed by the authorized operator before deployment. No production proxy configuration was modified here. See `docs/audit/JARA_LIVE_FOLLOWUP.md`.
+
 Status as of 2026-12-01 (branch `arena/ab5255d9-friendconnect-alo`).
 
 | Item | Status |

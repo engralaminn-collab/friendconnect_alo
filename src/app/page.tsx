@@ -16,6 +16,7 @@ import { IncomingCallModal, type IncomingCallData } from "@/components/chat/Inco
 import { CallView, type ActiveCall } from "@/components/chat/CallView"
 import { JaraChat } from "@/components/jara/JaraChat"
 import { JaraConfigCenter } from "@/components/jara/JaraConfigCenter"
+import { CommunicationsWorkspace } from "@/components/chat/CommunicationsWorkspace"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 export default function Home() {
@@ -40,6 +41,8 @@ export default function Home() {
   const [jaraView, setJaraView] = useState(false)
   const [jaraInitialCallMode, setJaraInitialCallMode] = useState<"audio" | "video" | null>(null)
   const [showJaraConfig, setShowJaraConfig] = useState(false)
+  const [jaraConfigTab, setJaraConfigTab] = useState<"overview" | "sms">("overview")
+  const [showWorkspace, setShowWorkspace] = useState(false)
   const heartbeatRef = useRef<any>(null)
   const selectedRef = useRef<string | null>(null)
   const activeCallRef = useRef<ActiveCall | null>(null)
@@ -362,9 +365,14 @@ export default function Home() {
             onlineIds={onlineIds}
           />
         </div>
+        <div className="shrink-0 px-2 pt-2">
+          <Button data-testid="open-workspace" variant="outline" className="w-full justify-center gap-2 text-xs" onClick={() => setShowWorkspace(true)}>
+            <MessageSquare className="w-4 h-4" /> Communications &amp; Studio
+          </Button>
+        </div>
         {(currentUser?.role === "admin" || currentUser?.role === "superadmin") && (
           <div className="shrink-0 p-2 border-t">
-            <Button variant="outline" className="w-full justify-center gap-2 text-xs" onClick={() => setShowJaraConfig(true)}>
+            <Button variant="outline" className="w-full justify-center gap-2 text-xs" onClick={() => { setJaraConfigTab("overview"); setShowJaraConfig(true) }}>
               <Settings className="w-4 h-4" /> Jara Configuration Center {jaraPending && <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />}
             </Button>
           </div>
@@ -398,7 +406,7 @@ export default function Home() {
                 fetchJara()
               } catch (e: any) { toast.error(e.message) }
             }}
-            onOpenConfig={() => setShowJaraConfig(true)}
+            onOpenConfig={() => { setJaraConfigTab("overview"); setShowJaraConfig(true) }}
           />
         ) : selectedConversation ? (
           <ChatView
@@ -457,10 +465,18 @@ export default function Home() {
       {activeCall && currentUser && (
         <CallView call={activeCall} socket={socket} remoteOffer={activeCall.remoteOffer} currentUser={currentUser} onEnd={handleEndCall} />
       )}
+      <Dialog open={showWorkspace} onOpenChange={setShowWorkspace}>
+        <DialogContent className="max-w-4xl w-[95vw] max-h-[90vh] overflow-y-auto">
+          <DialogTitle>Communications &amp; Creative Studio</DialogTitle>
+          <CommunicationsWorkspace conversations={conversations} canManageSms={currentUser?.role === "admin" || currentUser?.role === "superadmin"}
+            onOpenConversation={(id) => { setShowWorkspace(false); setJaraView(false); setSelectedId(id) }}
+            onOpenSmsSettings={() => { setShowWorkspace(false); setJaraConfigTab("sms"); setShowJaraConfig(true) }} />
+        </DialogContent>
+      </Dialog>
       <Dialog open={showJaraConfig} onOpenChange={setShowJaraConfig}>
         <DialogContent className="max-w-5xl w-[95vw] max-h-[90vh] p-0 overflow-hidden">
           <DialogTitle className="sr-only">Jara Configuration Center</DialogTitle>
-          <JaraConfigCenter onClose={() => { setShowJaraConfig(false); fetchJara() }} />
+          <JaraConfigCenter initialTab={jaraConfigTab} onClose={() => { setShowJaraConfig(false); fetchJara() }} />
         </DialogContent>
       </Dialog>
     </div>

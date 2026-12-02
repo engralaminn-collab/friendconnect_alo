@@ -14,7 +14,7 @@ import { JaraAvatarPreview } from "./JaraAvatar"
 import { toast } from "sonner"
 import { Loader2, Check, X, Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send, Terminal, Power } from "lucide-react"
 
-export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
+export function JaraConfigCenter({ onClose, initialTab = "overview" }: { onClose?: () => void; initialTab?: "overview" | "sms" }) {
   const [live, setLive] = useState<any>(null)
   const [proposals, setProposals] = useState<any[]>([])
   const [history, setHistory] = useState<{ logs: any[]; configs: any[] }>({ logs: [], configs: [] })
@@ -189,7 +189,7 @@ export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || "Failed to send SMS")
-      toast.success(d.status === "pending_approval" ? "SMS queued for Super Admin approval" : "SMS dispatched to provider")
+      toast.success(d.queued === true || d.message?.status === "pending_approval" ? "SMS queued for Super Admin approval" : "SMS dispatched to provider (delivery not confirmed)")
       setSmsCompose({ to: "", body: "" })
       await refresh()
     } catch (e: any) {
@@ -239,7 +239,7 @@ export function JaraConfigCenter({ onClose }: { onClose?: () => void }) {
         </div>
       </div>
 
-      <Tabs defaultValue="overview" className="flex-1 flex flex-col min-h-0">
+      <Tabs defaultValue={initialTab} className="flex-1 flex flex-col min-h-0">
         <TabsList className="mx-4 mt-4 shrink-0 grid w-auto grid-cols-7">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="proposals">Proposals {pending.length > 0 && <Badge className="ml-1 bg-amber-500 text-white px-1 py-0 text-[10px]">{pending.length}</Badge>}</TabsTrigger>

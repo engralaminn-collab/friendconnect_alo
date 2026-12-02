@@ -342,6 +342,21 @@ test('NextAuth login, private upload/download, session revocation, socket discon
   })
   assert.equal(consentResponse.status, 200, await consentResponse.text())
 
+  // Only group members can inspect Jara's participation/consent state.
+  assert.equal((await fetch(`${base}/api/jara/group/consent?groupId=${encodeURIComponent(groupId)}`)).status, 401)
+  assert.equal((await fetch(`${base}/api/jara/group/consent?groupId=${encodeURIComponent(groupId)}`, { headers: { cookie: cookieHeader(eve.jar) } })).status, 403)
+  assert.equal((await fetch(`${base}/api/jara/group/consent?groupId=${encodeURIComponent(groupId)}`, { headers: { cookie: cookieHeader(bob.jar) } })).status, 200)
+  const invalidConsent = await fetch(`${base}/api/jara/group/consent`, {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: cookieHeader(alice.jar) },
+    body: JSON.stringify({ groupId, enabled: 'false' }),
+  })
+  assert.equal(invalidConsent.status, 400)
+  const memberToggle = await fetch(`${base}/api/jara/group/consent`, {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: cookieHeader(bob.jar) },
+    body: JSON.stringify({ groupId, enabled: false }),
+  })
+  assert.equal(memberToggle.status, 403)
+
   const hiddenGroupMessage = await postMessage(alice.jar, { groupId, content: 'GROUP_HIDDEN_FROM_ALICE_SENTINEL' })
   await postMessage(bob.jar, { groupId, content: 'GROUP_VISIBLE_TO_BOTH_SENTINEL' })
   assert.equal((await deleteMessage(alice.jar, hiddenGroupMessage.id)).status, 200)

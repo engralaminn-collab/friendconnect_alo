@@ -194,6 +194,24 @@ test('streaming file downloads support HEAD, full stream, 206 partial ranges, 41
     })
     assert.equal(badRange.status, 416)
     assert.equal(badRange.headers.get('content-range'), `bytes */${pdfPayload.length}`)
+
+    // Revalidation is performed by the real download route, not just upload.
+    const diskPath = path.join(uploadPath, `${file.url.split('/').pop()}.pdf`)
+    for (const size of [65535, 65536, 65537]) {
+      const bytes = Buffer.alloc(size, 0x41)
+      Buffer.from('%PDF-1.7').copy(bytes)
+      fs.writeFileSync(diskPath, bytes)
+      const valid = await fetch(`${base}${file.url}`, { headers: { cookie: cookieHeader(alice.jar) } })
+      assert.equal(valid.status, 200, `valid header, ${size} bytes`)
+      assert.equal((await valid.arrayBuffer()).byteLength, size)
+      // A plausible signature later in the probe is insufficient.
+      bytes.fill(0x41, 0, 8)
+      Buffer.from('%PDF-').copy(bytes, 1024)
+      fs.writeFileSync(diskPath, bytes)
+      const bad = await fetch(`${base}${file.url}`, { headers: { cookie: cookieHeader(alice.jar) } })
+      assert.equal(bad.status, 415, `tampered header, ${size} bytes`)
+    }
+
   } finally {
     child.kill('SIGTERM')
     await new Promise((r) => setTimeout(r, 300))

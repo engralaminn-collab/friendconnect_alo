@@ -156,3 +156,37 @@ test('Jara media call enforces explicit transcription consent, clear AI identity
     },
   )
 })
+
+test('speech adapters refuse redirects and honor already-aborted requests', async () => {
+  const { createServer } = await import('node:http')
+  let redirectedRequests = 0
+  let initialRequests = 0
+  const target = createServer((_req, res) => { redirectedRequests++; res.end('unexpected') })
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
+  const targetAddress = target.address()
+  assert.ok(targetAddress && typeof targetAddress !== 'string')
+  const redirect = createServer((_req, res) => {
+    initialRequests++
+    res.writeHead(307, { location: `http://127.0.0.1:${targetAddress.port}/received` })
+    res.end()
+  })
+  await new Promise<void>(resolve => redirect.listen(0, '127.0.0.1', resolve))
+  const address = redirect.address()
+  assert.ok(address && typeof address !== 'string')
+  try {
+    const url = `http://127.0.0.1:${address.port}`
+    await withEnv({ WHISPER_STT_URL: `${url}/asr`, PIPER_TTS_URL: `${url}/tts` }, async () => {
+      await assert.rejects(transcribeAudio(new Uint8Array([1, 2, 3])))
+      await assert.rejects(synthesizeSpeech('private text'))
+      assert.equal(initialRequests, 2)
+      assert.equal(redirectedRequests, 0)
+      const controller = new AbortController()
+      controller.abort()
+      await assert.rejects(transcribeAudio(new Uint8Array([1]), { signal: controller.signal }))
+      await assert.rejects(synthesizeSpeech('private text', { signal: controller.signal }))
+      assert.equal(initialRequests, 2)
+    })
+  } finally {
+    await Promise.all([new Promise<void>(r => redirect.close(() => r())), new Promise<void>(r => target.close(() => r()))])
+  }
+})

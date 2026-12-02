@@ -59,12 +59,17 @@ export interface PublishJaraOptions {
    * attached to speakers here (that would echo the room back).
    */
   onRemoteAudioTrack?: (track: MediaStreamTrack, participantIdentity: string) => void
+  /** Remove a departed/unsubscribed track from the listening mix. */
+  onRemoteAudioTrackRemoved?: (track: MediaStreamTrack, participantIdentity: string) => void
 }
 
 export async function publishJaraToRoom(options: PublishJaraOptions): Promise<JaraPublisherHandle> {
-  const { url, token, canvas, audioTrack, onState, videoFps = 30, listen = true, onRemoteAudioTrack } = options
+  const { url, token, canvas, audioTrack, onState, videoFps = 30, listen = true, onRemoteAudioTrack, onRemoteAudioTrackRemoved } = options
   const report = (state: JaraPublisherState, detail?: string) => onState?.(state, detail)
 
+  // Load before allocating an owned canvas track, so a failed import cannot leak it.
+  const livekit = await import('livekit-client')
+  const { Room, RoomEvent, LocalVideoTrack, LocalAudioTrack, Track } = livekit
   let videoTrack: MediaStreamTrack | null = null
   if (canvas) {
     const stream = canvas.captureStream?.(videoFps)
@@ -78,12 +83,12 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
   }
 
   report('connecting')
-  const livekit = await import('livekit-client')
-  const { Room, RoomEvent, LocalVideoTrack, LocalAudioTrack, Track } = livekit
-
   const room = new Room({
     adaptiveStream: false,
     dynacast: false,
+    // The audio track belongs to the shared bus, not this room. The SDK's
+    // default stops tracks on unpublish/disconnect, breaking the next join.
+    stopLocalTrackOnUnpublish: false,
     // If Jara is kicked (e.g. a duplicate identity won the room, or the single-
     // publisher grant changed hands), do NOT auto-reconnect into a fight.
     // The stage reports the disconnect; a fresh user action can re-publish.
@@ -130,10 +135,12 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
         /* best effort */
       }
       try {
-        room.disconnect()
+        await room.disconnect(false)
       } catch {
         /* already gone */
       }
+      // The canvas capture is owned by this publisher, unlike the shared audio bus.
+      videoTrack?.stop()
       state = 'idle'
       report('idle')
     },
@@ -141,13 +148,22 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
 
   // Register the track hooks BEFORE connecting so no remote track is missed.
   if (onRemoteAudioTrack) {
-    room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+    room.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
       try {
         if ((track as any)?.kind === 'audio' && (track as any)?.mediaStreamTrack) {
+          if (!listenEnabled) {
+            pub.setSubscribed(false)
+            return
+          }
           onRemoteAudioTrack((track as any).mediaStreamTrack as MediaStreamTrack, String(participant?.identity ?? 'unknown'))
         }
       } catch {
         /* ignore malformed track events */
+      }
+    })
+    room.on(RoomEvent.TrackUnsubscribed, (track, _pub, participant) => {
+      if (track.kind === Track.Kind.Audio && track.mediaStreamTrack) {
+        onRemoteAudioTrackRemoved?.(track.mediaStreamTrack, String(participant?.identity ?? 'unknown'))
       }
     })
     // When listening is (re)enabled mid-session, audio tracks published LATER
@@ -187,17 +203,19 @@ export async function publishJaraToRoom(options: PublishJaraOptions): Promise<Ja
     report('publishing')
     room.on(RoomEvent.Disconnected, () => {
       if (state === 'publishing') {
+        videoTrack?.stop()
         state = 'idle'
         report('idle', 'SFU disconnected')
       }
     })
     return handle
   } catch (error) {
+    videoTrack?.stop()
     state = 'error'
     const detail = error instanceof Error ? error.message : String(error)
     report('error', detail)
     try {
-      room.disconnect()
+      await room.disconnect(false)
     } catch {
       /* already gone */
     }

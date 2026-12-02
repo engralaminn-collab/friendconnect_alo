@@ -6,6 +6,7 @@ const sharp = require('sharp')
 const {
   detectUploadType,
   validateUpload,
+  validateUploadHeader,
   safeDownloadName,
   sanitizeRasterImage,
   downloadHeaders,
@@ -66,4 +67,33 @@ test('filename sanitization removes traversal and control characters', () => {
   assert.equal(name.includes('\\'), false)
   assert.equal(/[\r\n]/.test(name), false)
   assert.equal(name.startsWith('.'), false)
+})
+
+test('12-byte media signature boundary and truncated headers', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0])
+  assert.equal(detectUploadType(png.subarray(0, 11)), null)
+  assert.equal(detectUploadType(png.subarray(0, 12)), 'image/png')
+  assert.equal(detectUploadType(png.subarray(0, 13)), 'image/png')
+  assert.equal(validateUpload(png.subarray(0, 11), 'file.png', 'image/png').ok, false)
+  assert.equal(validateUpload(png, 'file.jpg', 'image/png').ok, false)
+  assert.equal(validateUpload(png, 'file.png', 'image/jpeg').ok, false)
+  assert.equal(detectUploadType(Buffer.from('%PDF')), null)
+  assert.equal(detectUploadType(Buffer.from('%PDF-')), 'application/pdf')
+})
+
+test('64 KiB header probe uses declared total size and cannot find an offset signature', () => {
+  const probe = Buffer.alloc(64 * 1024)
+  Buffer.from('%PDF-').copy(probe, probe.length - 5)
+  assert.equal(validateUploadHeader(probe, 'x.pdf', 'application/pdf', probe.length + 1).ok, false)
+  Buffer.from('%PDF-').copy(probe, 0)
+  assert.equal(validateUploadHeader(probe, 'x.pdf', 'application/pdf', probe.length + 1).ok, true)
+  assert.equal(validateUploadHeader(probe, 'x.pdf', 'application/pdf', 51 * 1024 * 1024).status, 413)
+})
+
+test('signature checks alone do not establish that a PDF is benign', () => {
+  // Non-raster files are served as private attachments, not re-encoded; do not
+  // misrepresent a magic-byte test as full content validation or malware scanning.
+  const polyglot = Buffer.from('%PDF-1.7\n<script>alert(1)</script>')
+  assert.equal(validateUpload(polyglot, 'x.pdf', 'application/pdf').ok, true)
+  assert.equal(validateUpload(polyglot, 'x.html', 'text/html').ok, false)
 })

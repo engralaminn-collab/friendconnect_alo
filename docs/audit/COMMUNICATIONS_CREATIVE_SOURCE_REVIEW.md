@@ -1,0 +1,52 @@
+# Communications and creative studio: source review
+
+Review date: 2026-12-01. This is technical triage, not legal advice or a claim that external services were deployed. License observations below concern the referenced repository at review time; verify each revision, dependencies, model weights, trademarks and service contracts before adoption. The FriendConnect and JARA names and existing governance remain independent from third-party brands. No third-party source code was imported for this workspace.
+
+## Product decisions
+
+The workspace brings together the signed-in user's existing FriendConnect conversations and direct-call history, plus the existing administrator-only SMS management and records. It does not connect email, WhatsApp, Telegram, Instagram or Messenger. SMS delivery still requires the configured existing gateway, permissions, recipient consent, approval policy and actual provider; configuration does not prove delivery. The local video tool records a three-second silent title card in the browser, using the user's own optional image. The optional script request sends the brief and brand to the configured AI provider; the user can instead write a script. Neither the AI script nor the local title card is AI-generated footage.
+
+The administrator-only external render form explicitly submits the headline and script to an already configured compatible GPU worker and checks a job ID through the existing JARA adapter. It does not install or configure an agent, model or worker, supply reference images or voice, guarantee the worker uses the script, verify output, or publish media. ComfyUI and RunningHub are not submitted through this form: those backends need specific workflows that may not use a title/script. A queued job or reported completion is not proof of a valid video or consent to publish. Closing the UI can abort the request but cannot guarantee cancellation on the worker. Review input rights, recognizable persons' consent, AI disclosure, provider retention, costs, and the actual video before use.
+
+## Sources reviewed and fit
+
+| Source | Observed license / nature | Decision |
+| --- | --- | --- |
+| [Jarvis AI topic](https://github.com/topics/jarvis-ai) | Discovery index, not one licensed product | Evaluate individual projects; no code imported. |
+| [MeiGen-AI](https://github.com/MeiGen-AI) — [InfiniteTalk](https://github.com/MeiGen-AI/InfiniteTalk), [MultiTalk](https://github.com/MeiGen-AI/MultiTalk) | Repositories state Apache-2.0 code; upstream weights, models, datasets and hosting have separate terms | Candidate audio-driven video worker, not integrated or tested; GPU, licensed weights, deployment and real outputs required. |
+| [jarves](https://github.com/jarves) | Organization contains older Symfony CMS projects with individual licenses | Not a drop-in communications or AI worker. |
+| [MirrorFly](https://github.com/MirrorFly) | SDKs/samples and commercial CPaaS; check each repo and service agreement | Potential provider integration, not installed or connected. |
+| [Infobip](https://github.com/infobip) | SDKs/examples under individual licenses plus a commercial CPaaS | Possible future SMS/voice channel; no credentials or integration in this workspace. |
+| [Code-Sync](https://github.com/sahilatahar/Code-Sync) | MIT metadata | Collaborative editing/chat, not a video-agent stack; no import. |
+| [Postmill](https://github.com/postmill-ai/postmill-app) (listed twice) | AGPL-3.0 | Useful social publishing concepts; licensing review and independent integration needed, no code imported or publishing connected. |
+| [LiveKit agents-js](https://github.com/livekit/agents-js), [LiveKit](https://github.com/livekit/livekit) | Apache-2.0 code | Existing LiveKit media path retained; agent worker, real SFU and provider must be configured and verified. |
+| [Directus](https://github.com/directus/directus) | Monospace Sustainable Core License, source-available with conditions | Not assumed to be unrestricted open source; no adoption. |
+| [ruflo](https://github.com/ruvnet/ruflo) | MIT metadata | Agent orchestration ideas; no agent or permissions added from this project. |
+| [Mynah](https://github.com/honwee/mynah) | Apache-2.0 application; models/weights/services separately licensed | Candidate avatar service; upstream visitor endpoints require isolation/authentication and GPU; not integrated. See JARA live follow-up. |
+| [OpenTalking](https://github.com/datascale-ai/opentalking) | Apache-2.0 application; separate model/service terms | Candidate real-time avatar; GPU or remote inference needed, not integrated. |
+| [Zavu inbox](https://github.com/zavudev/zavu-inbox) | Apache-2.0 repository; relies on Zavu service/API | Useful shared-inbox concepts; no account, service integration or channel connection. |
+| [EricTechPro/jarvis](https://github.com/EricTechPro/jarvis) | AGPL-3.0, third-party notices | Computer-control agent with broad authority; no import or autonomous actions. |
+| [PentAGI](https://github.com/vxcontrol/pentagi), [pro-pentagi](https://github.com/codebuilder0101/pro-pentagi-AI-Agents-system) | MIT metadata | Security testing systems, not an inbox/video solution; only authorized isolated security use. |
+| [Agentic attack detections](https://github.com/ThreatDefence/agentic-attack-detections) | MIT metadata | Defensive detections, not a communications integration; no import. |
+| [Activepieces](https://github.com/activepieces/activepieces) | Root LICENSE: MIT outside specified enterprise directories and third-party components; enterprise terms separate | Candidate workflow integration after per-directory review; no workflows installed. |
+| [Dashboard design skill](https://github.com/abdiraimov-otabek/dashboard-design-skill) | MIT metadata | General dashboard guidance; no code imported. |
+| [Nightmail](https://github.com/anomalyco/nightmail) | MIT metadata; transactional email uses external infrastructure such as Amazon SES | Email candidate, not connected; requires domain, provider and consent. |
+| [Jasmin](https://github.com/jookies/jasmin) | Root LICENSE and README say Apache-2.0 (GitHub metadata returned NOASSERTION) | SMS gateway candidate requiring deployment, SMPP/carrier agreements and operational controls; existing SMS gateway kept. |
+| [Jarvis comparison](https://jarvis.institute/compare/jarvis-vs-chatgpt/) | Vendor marketing for a Windows assistant | Product claims, not license or independent performance evidence. No integration. |
+| [Lark](https://www.larksuite.com/) | Vendor workspace/product and APIs | Feature reference, not open-source authorization or a connected account. |
+| [API Layer](https://docs.apilayer.com/) | Commercial API catalog; individual API/service terms | Potential data/validation APIs, not itself an SMS inbox or connected service. |
+
+## Remaining verification and controls
+
+No real external GPU render, AI-generated video, commercial SMS delivery, connected external social/email channel or automated publishing was demonstrated. A compatible GPU worker must be separately secured, configured and tested end-to-end with licensed models and actual outputs. Validate tenant isolation, identity/voice consent, audit, provider costs, retention, cancellation, and output safety before enabling it. Existing direct calls and avatar tests do not prove physical device, SFU, provider or production network behavior. Group JARA listening lacks enforceable per-participant consent; do not present its default-off control as such. Production Caddy CSP independently blocks some avatar/media resources; authorized operators must review it without treating development CSP as a deployment change.
+
+## Additional sources: voice and agent review
+
+- [LibreChat-AI organization](https://github.com/orgs/LibreChat-AI/repositories): [LibreChat](https://github.com/LibreChat-AI/LibreChat) describes speech-to-text and text-to-speech with provider integrations; root license is MIT (reviewed revision `bb99552a252732dc4f50f37eff037982c0a7e0ba`). This informs a provider-agnostic, disclosed voice UX, not proof of a real video-avatar worker. Its [agents](https://github.com/LibreChat-AI/agents) repo is MIT, [code-interpreter](https://github.com/LibreChat-AI/code-interpreter) Apache-2.0, and [admin-panel](https://github.com/LibreChat-AI/admin-panel) AGPL-3.0. Dependencies, model and provider terms are separate; no code or agent was imported. Tool execution must not be granted merely because a chat model asks for it.
+- [SWE-agent organization](https://github.com/orgs/SWE-agent/repositories) (supplied twice): SWE-agent, mini-swe-agent and SWE-ReX are MIT according to repository metadata; they automate software engineering and can execute commands in environments. They are not a live video/voice provider. Sandboxing, authorization, network restrictions and human approval would be needed before any future code-agent integration; none was enabled here.
+- [free-for-dev](https://github.com/ripienaar/free-for-dev) is a directory of third-party service free tiers, not a media server, SLA or an assurance of cost-free production use. GitHub metadata reported no SPDX license and no root LICENSE was found on review; verify rights and current vendor terms before copying material or relying on an offer.
+- [jarvis.cx](https://jarvis.cx/) is a commercial customer-support product advertising multichannel inboxes, agent replies and human handoff; its marketing page is not an open-source license or evidence that its services are integrated. The existing workspace still correctly labels external channels unconnected.
+
+The direct JARA call now also disposes its actual audio element, analyser AudioContext and animation callbacks on interruption/end; late playback failures cannot restart browser speech after the call closes. A local Chromium regression test uses an intentionally injected PCM response and a delayed playback rejection to verify actual browser resource cleanup. The injected response is not evidence that an external AI, ASR or TTS service works. Browser SpeechSynthesis provides boundary events, not an audio waveform; its animation is not claimed as measured lip-sync.
+
+The subsequently supplied [FreeSBC](https://github.com/rasonyang/freesbc) and related author projects are reviewed in [FREESBC_TELEPHONY_REVIEW.md](FREESBC_TELEPHONY_REVIEW.md). FreeSBC is a candidate SIP/voice edge, not a working phone trunk, AI video system or replacement for LiveKit; no SIP integration has been enabled.

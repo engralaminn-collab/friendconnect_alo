@@ -306,6 +306,10 @@ test('conversation messages, attachment ownership, preferences, star/edit/delete
     body: JSON.stringify({ title: 'x' }),
   })).status, 403)
 
+  assert.equal((await fetch(`${base}/api/jara/renderer/render?jobId=anything`, {
+    headers: { cookie: cookieHeader(alice.jar) },
+  })).status, 403)
+
   // Disabled SMS webhook fails closed with 503.
   const disabledWebhook = await fetch(`${base}/api/jara/sms/webhook`, {
     method: 'POST',
@@ -365,6 +369,17 @@ test('conversation messages, attachment ownership, preferences, star/edit/delete
     body: JSON.stringify({ title: 'Townhall', script: 'Hello' }),
   })
   assert.equal(adminRender.status, 503)
+  const studioRender = await fetch(`${base}/api/jara/renderer/render`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: cookieHeader(alice.jar) },
+    body: JSON.stringify({ expectedBackend: 'gpu_worker', title: 'Townhall', script: 'Hello' }),
+  })
+  assert.equal(studioRender.status, 503)
+  assert.match((await studioRender.json()).error, /GPU worker.*not configured/)
+  const missingRenderStatus = await fetch(`${base}/api/jara/renderer/render?jobId=anything`, {
+    headers: { cookie: cookieHeader(alice.jar) },
+  })
+  assert.equal(missingRenderStatus.status, 503)
   const adminSmsSend = await fetch(`${base}/api/jara/sms/send`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', cookie: cookieHeader(alice.jar) },

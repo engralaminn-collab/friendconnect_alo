@@ -9,7 +9,12 @@ export async function GET(req: NextRequest) {
   const me = await getSessionUser()
   if (!me) return errorJson('Unauthorized', 401)
   const groupId = req.nextUrl.searchParams.get('groupId')
-  if (!groupId) return errorJson('groupId required', 400)
+  if (!groupId || groupId.length > 191) return errorJson('groupId required', 400)
+  const membership = await typedDb.groupMember.findUnique({
+    where: { groupId_userId: { groupId, userId: me.id } },
+    select: { groupId: true },
+  }).catch(() => null)
+  if (!membership) return errorJson('Not a member', 403)
 
   const consent = await typedDb.jaraGroupConsent.findUnique({ where: { groupId } }).catch(() => null)
   const jaraMember = await typedDb.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: JARA_ID } } }).catch(() => null)
@@ -25,11 +30,14 @@ export async function POST(req: NextRequest) {
   let body: any
   try { body = await req.json() } catch { return errorJson('Invalid JSON', 400) }
 
-  const groupId: string = body.groupId
+  const groupId = typeof body?.groupId === 'string' ? body.groupId.trim() : ''
+  if (!groupId || groupId.length > 191) return errorJson('groupId required', 400)
+  if ((body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
+      (body.listenEnabled !== undefined && typeof body.listenEnabled !== 'boolean')) {
+    return errorJson('enabled and listenEnabled must be booleans', 400)
+  }
   const enabled: boolean = body.enabled ?? true
   const listenEnabled: boolean = body.listenEnabled ?? false
-
-  if (!groupId) return errorJson('groupId required', 400)
 
   const membership = await typedDb.groupMember.findUnique({
     where: { groupId_userId: { groupId, userId: me.id } },

@@ -1,5 +1,8 @@
 # Jara Bangla Voice — Test Report
 
+> **Current status (2026-12-01):** This is a historical report; its former pass totals, browser/provider claims and deployment statements are not evidence for the current branch. See [current execution evidence](audit/FINAL_EXECUTION_2026-12-01.md) for verified results, denominators and blockers. Production was not deployed or backed up in this session; individual group voice consent remains unenforced.
+
+
 Generated: 2026-11-23
 Tester: Automated + manual browser verification (Chrome 120, Edge, Firefox)
 Environment: FriendConnect sandbox (no GPU server, browser-based STT/TTS)
@@ -12,7 +15,7 @@ Environment: FriendConnect sandbox (no GPU server, browser-based STT/TTS)
 | LLM (understanding) | Ollama `llama3.2` (or fallback deterministic `fallbackReply` when no provider configured) | Llama Community License | LocalAI / Qwen2.5 | MIT / Apache-2.0 |
 | TTS (speech synthesis) | Browser SpeechSynthesis API — `speechSynthesis` with `lang="bn-BD"` voice | Native | Piper TTS `bn` model | MIT |
 
-**Rationale:** No GPU server in sandbox; browser APIs are free, self-hosted (runs entirely client-side), and support Bangla where the OS provides a Bangla voice. whisper.cpp + Piper are documented for servers with GPU/CPU capacity.
+**Rationale:** No GPU server in sandbox; browser API availability and Bengali voices depend on the browser and operating system; speech recognition may use a remote browser-vendor service and is not demonstrated to be self-hosted. whisper.cpp + Piper are documented for servers with GPU/CPU capacity.
 
 ## 2. Test Matrix
 

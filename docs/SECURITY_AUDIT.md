@@ -1,5 +1,8 @@
 # Security audit — targeted FriendConnect repair
 
+> **Current status (2026-12-01):** This is a historical report; its former pass totals, browser/provider claims and deployment statements are not evidence for the current branch. See [current execution evidence](audit/FINAL_EXECUTION_2026-12-01.md) for verified results, denominators and blockers. Production was not deployed or backed up in this session; individual group voice consent remains unenforced.
+
+
 **Audit date:** 2026-11-24 UTC
 **Repository:** `engralaminn-collab/friendconnect_alo`
 **Branch:** `arena/d3b50abc-friendconnect-alo`

@@ -16,6 +16,8 @@ import { getSessionUser } from '@/lib/session'
 import { json, errorJson } from '@/lib/serialize'
 import { rateLimit } from '@/lib/cache'
 import { canSendMessage } from '@/lib/authz'
+import { db } from '@/lib/db'
+import { JARA_ID } from '@/lib/jara'
 import { assertJaraEnabled } from '@/lib/jara-admin'
 import { handleRouteError } from '@/lib/api-errors'
 import { transcribeAudioServer } from '@/lib/jara-voice'
@@ -48,6 +50,14 @@ export async function POST(req: NextRequest) {
     if (!conversationId) return errorJson('conversationId is required', 400)
     const access = await canSendMessage(me.id, { conversationId }).catch(() => ({ allowed: false as const }))
     if (!('allowed' in access) || !access.allowed) return errorJson('Conversation not found or not a member', 403)
+
+    // Match the participant-token gate: Jara must have been invited before
+    // conversation audio is sent to an ASR provider. Fail closed on DB errors.
+    const jaraMember = await db.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId, userId: JARA_ID } },
+      select: { conversationId: true },
+    }).catch(() => null)
+    if (!jaraMember) return errorJson('Jara is not a participant in this conversation', 409)
 
     const audio = form.get('audio')
     if (!(audio instanceof Blob)) return errorJson('Missing `audio` file', 400)
