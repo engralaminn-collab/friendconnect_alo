@@ -6,6 +6,7 @@ import { getLiveJaraConfig } from '@/lib/jara-admin'
 import { getRendererCapability } from '@/lib/jara-renderer'
 import { getVoiceCapability } from '@/lib/jara-voice'
 import { getJaraMynahCapability } from '@/lib/jara-mynah'
+import { getFlashTalkCapability } from '@/lib/jara-flashtalk-renderer'
 
 export async function GET(_req: NextRequest) {
   const me = await getSessionUser()
@@ -33,6 +34,9 @@ export async function GET(_req: NextRequest) {
     },
     renderer: getRendererCapability(),
     avatar: getJaraMynahCapability(),
+    // Audio-driven server renderer (OmniRT / OpenTalking FlashTalk). Reports
+    // configuration only; a live handshake is the sole proof it works.
+    flashTalk: getFlashTalkCapability(),
     voice: getVoiceCapability(),
   })
 }
