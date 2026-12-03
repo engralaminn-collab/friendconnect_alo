@@ -8,7 +8,7 @@ const { randomBytes } = require('crypto')
 const { mkdirSync, existsSync } = require('fs')
 const { dirname, resolve } = require('path')
 
-function cuid() {
+function _cuid() {
   return 'c' + Date.now().toString(36) + randomBytes(8).toString('hex')
 }
 
@@ -76,7 +76,7 @@ function resolveDbPath() {
 
 let sqlite
 let jaraSeeded = false
-let seedPromise = Promise.resolve()
+let _seedPromise = Promise.resolve()
 /**
  * Seed the built-in Jara identity.
  *
@@ -702,7 +702,7 @@ function structuredCloneSafe(value) {
   return out
 }
 
-async function runTransaction(fn, options) {
+async function runTransaction(fn, _options) {
   // Array form: `$transaction([p1, p2])` — already-executed promises, so the
   // work has happened; just resolve them in order.
   if (Array.isArray(fn)) {

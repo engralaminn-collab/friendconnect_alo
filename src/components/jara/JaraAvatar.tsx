@@ -296,7 +296,7 @@ export function JaraAvatar({ face = "friendly", background = "gradient-emerald",
 
       // Idle subtle breathing
       if (md === "idle") {
-        const breathe = Math.sin(frame * 0.02) * 1.2
+        const _breathe = Math.sin(frame * 0.02) * 1.2
         // not drawing explicit body but head slightly bobs
         // handled via transform in next frame
       }

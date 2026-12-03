@@ -21,7 +21,7 @@
  * Exit code 0 = all executed checks passed; 1 = a check FAILED (release blocked);
  * 2 = usage/environment error.
  */
-import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { writeFileSync, mkdirSync, _existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 const args = process.argv.slice(2)

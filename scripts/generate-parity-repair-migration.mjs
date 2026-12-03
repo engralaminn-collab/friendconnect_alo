@@ -248,7 +248,7 @@ for (const match of readFileSync(join(ROOT, 'prisma/schema.prisma'), 'utf8').mat
 const missing = {}
 for (const [model, fields] of Object.entries(schema)) {
   const created = existing[model] || new Set()
-  for (const [field, info] of Object.entries(fields)) {
+  for (const [_field, info] of Object.entries(fields)) {
     if (created.has(info.column)) continue
     // The schema field name is keyed by column so the generator is order-stable.
     ;(missing[model] ??= {})[info.column] = info

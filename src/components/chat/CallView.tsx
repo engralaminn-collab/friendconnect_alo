@@ -14,7 +14,7 @@ const BG_MAP: Record<string, string> = {
   'gradient-emerald':'from-emerald-400 via-teal-500 to-cyan-600','gradient-blue':'from-blue-500 via-indigo-500 to-violet-600','gradient-purple':'from-violet-500 via-purple-600 to-fuchsia-600','futuristic':'from-slate-900 via-indigo-900 to-violet-900','alo-office':'from-slate-100 via-sky-100 to-emerald-100','outdoor':'from-sky-400 via-emerald-300 to-lime-200','studio':'from-zinc-200 via-slate-100 to-white','nature':'from-green-600 via-emerald-700 to-teal-800','city':'from-slate-700 via-zinc-800 to-slate-900','space':'from-black via-indigo-950 to-violet-950','ocean':'from-sky-600 via-blue-700 to-indigo-800','sunset':'from-orange-400 via-pink-500 to-violet-600','forest':'from-green-800 via-emerald-900 to-teal-900','minimal':'from-zinc-100 via-white to-zinc-50',
 }
 function bgClassFor(bg?: string) { return BG_MAP[bg || ''] || BG_MAP['gradient-emerald'] }
-function safeColors(c: any) { try { return c ? (typeof c === 'string' ? JSON.parse(c) : c) : null } catch { return null } }
+function _safeColors(c: any) { try { return c ? (typeof c === 'string' ? JSON.parse(c) : c) : null } catch { return null } }
 function clothingLabel(c: any) { try { const obj = typeof c === 'string' && c.startsWith('{') ? JSON.parse(c) : null; return obj?.label || obj?.type || (c ? 'custom' : 'default') } catch { return 'default' } }
 
 export interface ActiveCall {

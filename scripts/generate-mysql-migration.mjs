@@ -150,7 +150,7 @@ function createTable(model) {
     if (!join_ || !join_[1]) continue
     const localColumn = join_[1].split(',')[0].trim()
     const referenced = join_[2].split(',')[0].trim()
-    const target = model.fields[field.name]
+    const _target = model.fields[field.name]
     const targetTable = referencedModelTable(field.type)
     if (!targetTable) continue
     const onDelete = ACTIONS[join_[3] ?? 'Cascade']
@@ -171,7 +171,7 @@ function referencedModelTable(modelName) {
   return MODEL_INDEX.get(modelName)?.table ?? null
 }
 
-function indexStatements(model) {
+function _indexStatements(model) {
   const statements = []
   for (const [fieldName, field] of Object.entries(model.fields)) {
     const match = field.attrs.match(/^@@index\(\[([^\]]+)\](?:,\s*map:\s*"([^"]+)")?\)/)

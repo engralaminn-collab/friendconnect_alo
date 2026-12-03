@@ -223,7 +223,7 @@ io.on("connection", (socket) => {
         where: { userId: { not: userId } },
         select: { userId: true },
       })
-      for (const m of members) {
+      for (const _m of members) {
         // Create a notification only for direct conversations to keep noise low
         // (For groups, the unread badge will surface via the conversation list.)
       }

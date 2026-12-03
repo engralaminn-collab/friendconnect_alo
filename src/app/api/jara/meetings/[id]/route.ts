@@ -38,7 +38,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     data.status = 'cancelled'
     data.cancelledAt = new Date()
   } else if (action === 'start') {
-    const cap = getRendererCapability()
+    const _cap = getRendererCapability()
     data.status = 'active'
     data.startedAt = new Date()
     data.configSnapshot = existing.configSnapshot || JSON.stringify({ ...existing, ...body })

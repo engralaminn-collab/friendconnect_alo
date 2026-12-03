@@ -62,7 +62,7 @@ export function Sidebar({
   const [sentRequests, setSentRequests] = useState<FriendRequestData[]>([])
   const [receivedRequests, setReceivedRequests] = useState<FriendRequestData[]>([])
   const [searchResults, setSearchResults] = useState<FriendData[]>([])
-  const [searching, setSearching] = useState(false)
+  const [_searching, setSearching] = useState(false)
   const { theme, setTheme } = useTheme()
 
   async function loadFriends() {

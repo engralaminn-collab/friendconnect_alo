@@ -236,7 +236,7 @@ function buildRelations(models) {
   // reference is unambiguous when the target has exactly one scalar field
   // pointing back at this model.
   for (const model of Object.values(models)) {
-    for (const [relName, rel] of Object.entries(relations[model.name])) {
+    for (const [_relName, rel] of Object.entries(relations[model.name])) {
       if (rel.kind !== 'one') continue
       if (rel.from !== null) continue // already the owning side
       if (rel.relationName) continue // handled by name below

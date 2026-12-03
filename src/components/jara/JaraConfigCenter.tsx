@@ -12,7 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { JaraAvatarPreview } from "./JaraAvatar"
 import { toast } from "sonner"
-import { Loader2, Check, X, Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send, Terminal, Power } from "lucide-react"
+import { Loader2, Check, X, _Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send, Terminal, Power } from "lucide-react"
 
 export function JaraConfigCenter({ onClose, initialTab = "overview" }: { onClose?: () => void; initialTab?: "overview" | "sms" }) {
   const [live, setLive] = useState<any>(null)
@@ -220,8 +220,8 @@ export function JaraConfigCenter({ onClose, initialTab = "overview" }: { onClose
   }
 
   const pending = proposals.filter(p => p.effectiveStatus === "pending" && !p.isExpired)
-  const expired = proposals.filter(p => p.isExpired || p.effectiveStatus === "expired")
-  const recentApplied = proposals.filter(p => p.status === "applied").slice(0, 5)
+  const _expired = proposals.filter(p => p.isExpired || p.effectiveStatus === "expired")
+  const _recentApplied = proposals.filter(p => p.status === "applied").slice(0, 5)
 
   let pendingProposedConfig: any = null
   try { pendingProposedConfig = selectedProposal?.configJson ? JSON.parse(selectedProposal.configJson) : null } catch {}
