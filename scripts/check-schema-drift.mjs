@@ -359,7 +359,7 @@ if (!runtimeModels) {
 // 5. Migration coverage (MySQL deployment path)
 // ---------------------------------------------------------------------------
 
-let migrationTables = new Set()
+const migrationTables = new Set()
 try {
   const dirs = readdirSync(join(ROOT, MIGRATIONS), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())

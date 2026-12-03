@@ -153,7 +153,7 @@ io.on("connection", (socket) => {
   // Track online
   if (!onlineSockets.has(userId)) onlineSockets.set(userId, new Set())
   onlineSockets.get(userId)!.add(socket.id)
-  let wasOffline = onlineSockets.get(userId)!.size === 1
+  const wasOffline = onlineSockets.get(userId)!.size === 1
   joinUserRooms(socket, userId).then(async () => {
     if (wasOffline) await broadcastPresence(userId, true)
   })
