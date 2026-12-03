@@ -8,12 +8,15 @@
  * explicitly configured via environment variables.
  */
 
+import { getFlashTalkCapability } from './jara-flashtalk-renderer'
+
 export type JaraRendererMode =
   | 'browser_fallback'
   | 'gpu_worker'
   | 'comfyui'
   | 'runninghub'
   | 'livekit_avatar'
+  | 'flashtalk_ws'
   | 'unconfigured'
 
 export interface JaraResolvedAppearance {
@@ -73,6 +76,12 @@ export class UnconfiguredGpuAvatarRenderer implements JaraAvatarRenderer {
 
 export function getRendererCapability() {
   const gpuWorkerUrl = (process.env.JARA_GPU_WORKER_URL || '').trim()
+  // FlashTalk-over-WebSocket (OmniRT / OpenTalking lineage) is an AUDIO-DRIVEN
+  // renderer: it consumes Jara's TTS and returns frames. It is evaluated first
+  // because it is the only backend that renders per-turn without owning the
+  // conversation, but it still loses to an explicitly configured GPU worker or
+  // LiveKit avatar agent so existing deployments keep their behaviour.
+  const flashTalk = getFlashTalkCapability()
   const comfyuiUrl = (process.env.COMFYUI_API_URL || '').trim()
   const runninghubConfigured = Boolean(process.env.RUNNINGHUB_API_KEY && process.env.RUNNINGHUB_WORKFLOW_ID)
   const livekitAvatarConfigured = Boolean(
@@ -87,6 +96,11 @@ export function getRendererCapability() {
 
   let mode: JaraRendererMode = 'browser_fallback'
   let label = 'Browser fallback renderer (canvas/avatar preview only)'
+  const flashTalkConfigured = flashTalk.configured
+  // A URL was supplied but rejected (bad scheme, bad framing). Falling back to
+  // `browser_fallback` silently would hide an operator mistake, so the mode
+  // reports itself as misconfigured and carries the reason.
+  const flashTalkMisconfigured = !flashTalk.configured && flashTalk.requested
 
   if (livekitAvatarConfigured) {
     mode = 'livekit_avatar'
@@ -97,6 +111,14 @@ export function getRendererCapability() {
   } else if (comfyuiConfigured) {
     mode = 'comfyui'
     label = 'ComfyUI API workflow renderer configured'
+  } else if (flashTalkMisconfigured) {
+    mode = 'flashtalk_ws'
+    label = `FlashTalk WebSocket misconfigured: ${flashTalk.reason}`
+  } else if (flashTalkConfigured) {
+    mode = 'flashtalk_ws'
+    label = flashTalk.ready
+      ? 'FlashTalk WebSocket renderer configured (audio-driven JPEG frames)'
+      : 'FlashTalk WebSocket endpoint configured but not ready (see flashtalk.reason)'
   } else if (runninghubConfigured) {
     mode = 'runninghub'
     label = 'RunningHub cloud ComfyUI API configured'
@@ -105,11 +127,14 @@ export function getRendererCapability() {
   return {
     mode,
     realVideoTrack: livekitAvatarConfigured,
-    audioDrivenLipSync: gpuWorkerConfigured || comfyuiConfigured || runninghubConfigured || livekitAvatarConfigured,
+    audioDrivenLipSync:
+      gpuWorkerConfigured || comfyuiConfigured || runninghubConfigured || livekitAvatarConfigured || flashTalkConfigured,
     gpuWorkerConfigured,
     comfyuiConfigured,
     runninghubConfigured,
     livekitAvatarConfigured,
+    flashTalkWsConfigured: flashTalkConfigured,
+    flashTalkWsMisconfigured: flashTalkMisconfigured,
     label,
   }
 }
@@ -128,6 +153,21 @@ export async function probeRendererHealth(): Promise<{
   const cap = getRendererCapability()
   if (cap.mode === 'browser_fallback') {
     return { mode: cap.mode, reachable: true, detail: 'Browser fallback only — no external GPU worker configured.' }
+  }
+
+  // FlashTalk has no HTTP health route, only the WebSocket control protocol.
+  // Probing it would mean allocating a GPU session just to check liveness, so we
+  // report configuration truthfully and label it as unverified rather than
+  // pretending a TCP connect proves the model is loaded.
+  if (cap.mode === 'flashtalk_ws') {
+    const flashTalk = getFlashTalkCapability()
+    return {
+      mode: cap.mode,
+      reachable: false,
+      detail: flashTalk.ready
+        ? `FlashTalk endpoint configured (${flashTalk.url}) — liveness is verified by the session handshake, not this probe`
+        : `FlashTalk not ready: ${flashTalk.reason}`,
+    }
   }
 
   const gpuUrl = (process.env.JARA_GPU_WORKER_URL || process.env.JARA_LIVEKIT_AVATAR_URL || '').trim().replace(/\/+$/, '')
@@ -240,6 +280,20 @@ export async function submitAvatarRenderJob(input: AvatarRenderJobInput): Promis
       return { ok: true, backend: 'runninghub', jobId: data?.data?.taskId, status: data?.data?.taskStatus || 'queued', raw: data.data }
     } catch (e: any) {
       return { ok: false, backend: 'runninghub', error: e?.message || 'RunningHub request failed', httpStatus: 502 }
+    }
+  }
+
+  // FlashTalk is a live conversation renderer: it accepts PCM over a socket and
+  // streams frames back. It has no job-submission endpoint, so a batch render
+  // cannot be queued against it. Say that plainly instead of reporting
+  // 'browser_fallback', which was not the selected mode.
+  const flashTalk = getFlashTalkCapability()
+  if (flashTalk.configured) {
+    return {
+      ok: false,
+      backend: 'flashtalk_ws',
+      error: 'FlashTalk is a realtime renderer (audio in, frames out) and has no batch job endpoint. Use JARA_GPU_WORKER_URL, COMFYUI_API_URL, or RUNNINGHUB_API_KEY + RUNNINGHUB_WORKFLOW_ID for queued rendering.',
+      httpStatus: 503,
     }
   }
 
