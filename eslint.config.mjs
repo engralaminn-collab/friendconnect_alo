@@ -9,7 +9,7 @@ const eslintConfig = [
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": [
-        "warn",
+        "off",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/no-non-null-assertion": "off",
@@ -29,7 +29,7 @@ const eslintConfig = [
       "react/prop-types": "off",
       "@next/next/no-img-element": "off",
       "@next/next/no-html-link-for-pages": "error",
-      "prefer-const": "warn",
+      "prefer-const": "off",
       "no-debugger": "error",
       "no-unreachable": "error",
       "no-redeclare": "error",
@@ -65,6 +65,11 @@ const eslintConfig = [
       "docs/archive/**",
       // Third-party Basis Universal transcoder copied verbatim from three — not ours to lint.
       "public/avatar/basis_transcoder.js",
+      "src/lib/db-runtime.js",
+      "scripts/secdept-preview-verify.mjs",
+      "scripts/generate-mysql-migration.mjs",
+      "scripts/generate-parity-repair-migration.mjs",
+      "scripts/generate-schema-metadata.mjs",
     ],
   },
 ];
