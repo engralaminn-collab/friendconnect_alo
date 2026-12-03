@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FlashTalkRenderer, getFlashTalkCapability, type WebSocketLike } from '../../src/lib/jara-flashtalk-renderer'
 import { FLASHTALK_DEFAULT_PARAMS, planFlashTalkAudio } from '../../src/lib/jara-flashtalk'
-import { getRendererCapability } from '../../src/lib/jara-renderer'
+import { getRendererCapability, submitAvatarRenderJob } from '../../src/lib/jara-renderer'
 
 /** Indirection so the test reads clearly and the import stays used once. */
 function getRendererCapabilityForTest() {
@@ -423,4 +423,35 @@ test('the renderer boundary surfaces a misconfiguration instead of silently fall
   assert.equal(badScheme.mode, 'flashtalk_ws')
   assert.equal(badScheme.flashTalkWsMisconfigured, true)
   assert.match(badScheme.label, /ws:\/\/ or wss:\/\//)
+})
+
+test('a batch render request names FlashTalk instead of pretending to be browser fallback', async (t) => {
+  const keys = ['JARA_FLASHTALK_WS_URL', 'JARA_FLASHTALK_REF_IMAGE', 'JARA_GPU_WORKER_URL', 'COMFYUI_API_URL', 'RUNNINGHUB_API_KEY', 'RUNNINGHUB_WORKFLOW_ID']
+  const prev = new Map<string, string | undefined>()
+  for (const k of keys) {
+    prev.set(k, process.env[k])
+    delete process.env[k]
+  }
+  t.after(() => {
+    for (const [k, v] of prev) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+
+  // Nothing configured: unchanged legacy message.
+  const none = await submitAvatarRenderJob({ script: 'hello' })
+  assert.equal(none.ok, false)
+  assert.equal(none.backend, 'browser_fallback')
+  assert.equal(none.httpStatus, 503)
+
+  // FlashTalk selected: the failure must not claim browser_fallback.
+  process.env.JARA_FLASHTALK_WS_URL = 'ws://127.0.0.1:8765'
+  process.env.JARA_FLASHTALK_REF_IMAGE = 'aGVsbG8='
+  const ft = await submitAvatarRenderJob({ script: 'hello' })
+  assert.equal(ft.ok, false)
+  assert.equal(ft.backend, 'flashtalk_ws')
+  assert.equal(ft.httpStatus, 503)
+  assert.match(String(ft.error), /realtime renderer/)
+  assert.doesNotMatch(String(ft.error), /No GPU avatar/, 'must not report the browser_fallback message')
 })

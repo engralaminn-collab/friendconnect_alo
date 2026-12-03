@@ -283,6 +283,20 @@ export async function submitAvatarRenderJob(input: AvatarRenderJobInput): Promis
     }
   }
 
+  // FlashTalk is a live conversation renderer: it accepts PCM over a socket and
+  // streams frames back. It has no job-submission endpoint, so a batch render
+  // cannot be queued against it. Say that plainly instead of reporting
+  // 'browser_fallback', which was not the selected mode.
+  const flashTalk = getFlashTalkCapability()
+  if (flashTalk.configured) {
+    return {
+      ok: false,
+      backend: 'flashtalk_ws',
+      error: 'FlashTalk is a realtime renderer (audio in, frames out) and has no batch job endpoint. Use JARA_GPU_WORKER_URL, COMFYUI_API_URL, or RUNNINGHUB_API_KEY + RUNNINGHUB_WORKFLOW_ID for queued rendering.',
+      httpStatus: 503,
+    }
+  }
+
   return {
     ok: false,
     backend: 'browser_fallback',
