@@ -12,7 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { JaraAvatarPreview } from "./JaraAvatar"
 import { toast } from "sonner"
-import { Loader2, Check, X, _Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send, Terminal, Power } from "lucide-react"
+import { Loader2, Check, X, Clock, History, Shield, Sparkles, RotateCcw, Eye, AlertTriangle, CheckCircle, XCircle, Activity, MessageSquare, Send, Terminal, Power } from "lucide-react"
 
 export function JaraConfigCenter({ onClose, initialTab = "overview" }: { onClose?: () => void; initialTab?: "overview" | "sms" }) {
   const [live, setLive] = useState<any>(null)

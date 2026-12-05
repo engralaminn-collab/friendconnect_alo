@@ -39,7 +39,7 @@ const EMOJI_LIST = ["👍", "❤️", "😂", "😮", "😢", "🎉", "🔥", "�
 export function MessageItem({
   message,
   currentUserId,
-  _isGroup,
+  isGroup,
   showSender,
   onReply,
   onEdit,
