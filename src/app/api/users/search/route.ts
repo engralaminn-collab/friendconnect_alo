@@ -39,12 +39,11 @@ export async function GET(req: Request) {
     const hasJara = users.some((u: any) => u.id === "jara-ai-system-001" || u.username === "jara")
     if (!hasJara) {
       try {
-        let jara = await db.user.findUnique({ where: { id: "jara-ai-system-001" }, select: { id: true, username: true, name: true, avatarUrl: true, status: true, lastSeenAt: true } }).catch(() => null)
-        if (!jara) {
-          // synthetic fallback
-          jara = { id: "jara-ai-system-001", username: "jara", name: "Jara", avatarUrl: "/jara-avatar.svg", status: "AI Assistant • Online", lastSeenAt: new Date() } as any
-        }
-        users.unshift(jara)
+        // Never advertise an invented, online AI account when the canonical
+        // system user is absent from the database. Provisioning is an operator
+        // task; a synthetic contact would create broken conversations.
+        const jara = await db.user.findUnique({ where: { id: "jara-ai-system-001" }, select: { id: true, username: true, name: true, avatarUrl: true, status: true, lastSeenAt: true } })
+        if (jara) users.unshift(jara)
       } catch {}
     }
   }
