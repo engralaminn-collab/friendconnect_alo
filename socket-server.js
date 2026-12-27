@@ -623,11 +623,12 @@ io.on('connection', (socket) => {
       if (typeof ack === 'function') ack({ ok: false })
       return
     }
-    const groupContent = String(data.content || data.message || '')
-    if (groupContent.length > 10000) {
-      if (typeof ack === 'function') ack({ ok: false, error: 'Message too long' })
+    const normalized = normalizeMessageContent(data.content ?? data.message)
+    if (!normalized.ok) {
+      if (typeof ack === 'function') ack({ ok: false, error: normalized.error })
       return
     }
+    const groupContent = normalized.content
     try {
       const membership = await prisma.groupMember.findUnique({
         where: { groupId_userId: { groupId: data.groupId, userId: senderId } },
@@ -903,11 +904,12 @@ io.on('connection', (socket) => {
       if (typeof ack === 'function') ack({ ok: false, error: 'Unauthorized' })
       return
     }
-    const cleanContent = normalizeMessageContent(content)
-    if (cleanContent === null || cleanContent.trim().length === 0) {
+    const normalized = normalizeMessageContent(content)
+    if (!normalized.ok || !normalized.content.trim()) {
       if (typeof ack === 'function') ack({ ok: false, error: 'Invalid message content' })
       return
     }
+    const cleanContent = normalized.content
     const msg = await prisma.message.findUnique({ where: { id: messageId } })
     if (!msg || msg.senderId !== me || msg.deletedFor === 'everyone') {
       if (typeof ack === 'function') ack({ ok: false, error: 'Cannot edit message' })

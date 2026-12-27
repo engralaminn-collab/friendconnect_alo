@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const consent = await typedDb.jaraGroupConsent.findUnique({ where: { groupId } }).catch(() => null)
   const jaraMember = await typedDb.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: JARA_ID } } }).catch(() => null)
 
-  return json({ consent: consent || { groupId, enabled: false, listenEnabled: false }, isMember: !!jaraMember })
+  return json({ consent: consent ? { ...consent, listenEnabled: false } : { groupId, enabled: false, listenEnabled: false }, isMember: !!jaraMember })
 }
 
 // POST /api/jara/group/consent — enable/disable Jara in group (admin only)
@@ -37,7 +37,11 @@ export async function POST(req: NextRequest) {
     return errorJson('enabled and listenEnabled must be booleans', 400)
   }
   const enabled: boolean = body.enabled ?? true
-  const listenEnabled: boolean = body.listenEnabled ?? false
+  // Group-admin consent is not individual consent from every participant.
+  // Until a per-participant revocable ledger is enforced at the SFU gate,
+  // never persist a misleading group-wide audio listening grant.
+  if (body.listenEnabled === true) return errorJson('Group audio processing requires individual participant consent and is unavailable', 409)
+  const listenEnabled = false
 
   const membership = await typedDb.groupMember.findUnique({
     where: { groupId_userId: { groupId, userId: me.id } },

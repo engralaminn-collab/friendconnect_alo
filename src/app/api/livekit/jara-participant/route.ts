@@ -101,30 +101,24 @@ export async function POST(req: NextRequest) {
         return { alreadyInCall: true as const }
       }
     } catch {
-      // listParticipants may fail on older SFUs or without room-service perms;
-      // the SFU's duplicate-identity handling is the backstop, so proceed.
+      // Fail closed: a room listing failure cannot prove there is no existing
+      // publisher. Do not mint a second credential on a degraded SFU.
+      throw new Error('Cannot verify Jara publisher availability')
     }
-    // Subscription is a capability grant, not evidence that participants
-    // consented or that the presenting device has actually enabled listening.
-    const token = await mintJaraParticipantToken({ apiKey, apiSecret, roomName, identity: JARA_ID, canListen: true })
+    // No group-audio consent ledger exists yet. A token capable of subscribing
+    // would permit hearing other members regardless of a UI listening toggle.
+    const token = await mintJaraParticipantToken({ apiKey, apiSecret, roomName, identity: JARA_ID, canListen: false })
     return { alreadyInCall: false as const, token }
   }
 
   try {
     let outcome: { alreadyInCall: boolean; token?: string }
     try {
-      outcome = await withDistributedLock(`fc:jara-publish:${roomName}`, 15, mint, { waitMs: 2000 })
+      outcome = await withDistributedLock(`fc:jara-publish:${roomName}`, 15, mint, { waitMs: 2000, requireRedis: true })
     } catch {
-      // Lock unavailable/contended past wait: fall back to an unlocked attempt —
-      // the SFU duplicate-identity backstop still applies; log it via audit.
-      outcome = await mint()
-      await writeJaraAudit({
-        action: 'jara.calls.single_publisher_lock_fallback',
-        actorId: me.id,
-        actorRole: me.role,
-        detail: `Distributed lock unavailable for ${roomName}; minted without lease (SFU backstop relies on duplicate-identity kick)`,
-        authorizationResult: 'allowed',
-      }).catch(() => {})
+      // An unlocked mint can race another device across instances and kick its
+      // LiveKit identity. Availability is not proof of exclusive ownership.
+      return errorJson('Jara publisher reservation or room verification unavailable. Retry later.', 503)
     }
 
     if (outcome.alreadyInCall || !outcome.token) {
@@ -137,11 +131,11 @@ export async function POST(req: NextRequest) {
       action: 'jara.calls.token_minted',
       actorId: me.id,
       actorRole: me.role,
-      detail: `Jara participant token minted for ${roomName} (publish audio/video; subscribe audio+video for voice turns; NO data channel)`,
+      detail: `Jara participant token minted for ${roomName} (publish audio/video only; no subscription or data channel)`,
       authorizationResult: 'allowed',
       ...requestMeta(req),
     }).catch(() => {})
-    return json({ token: outcome.token, url: wsUrl, roomName, identity: JARA_ID, isAI: true, name: 'Jara · AI Assistant', listening: false, canSubscribe: true })
+    return json({ token: outcome.token, url: wsUrl, roomName, identity: JARA_ID, isAI: true, name: 'Jara · AI Assistant', listening: false, canSubscribe: false, videoMode: 'browser-rendered-avatar' })
   } catch (error) {
     return handleRouteError(error, 'POST /api/livekit/jara-participant (token mint)')
   }

@@ -1,0 +1,33 @@
+# JARA real-time avatar evaluation — 2026-12-27
+
+**No GPU-free 25–30 FPS or ≤3 s round-trip result is measured.** This sandbox has 2 logical CPUs, 3.8 GiB RAM, 18 GiB free disk, no approved model weights and no authorized production-host access. Repo licenses are not the same as rights to weights or an individual’s likeness. No new weights/assets were added to FriendConnect.
+
+Sources inspected: GitHub repository metadata, READMEs, dependency manifests and the cited LiteAvatar inference files at their default-branch HEAD on 2026-12-27. These are *upstream claims and code inspection*, not a tested integration. Repo metadata reported:
+
+| Candidate | GitHub repo code license | Concrete source/dependency finding | Decision |
+|---|---|---|---|
+| [LiteAvatar](https://github.com/HumanAIGC/lite-avatar) | MIT | `requirements.txt` pins `torch==2.1.1+cu118`, `torchaudio==2.1.1+cu118`, `torchvision==0.16.1+cu118`, `triton==2.1.0`, plus `onnxruntime==1.20.1`; `lite_avatar.py` defaults `use_gpu=False`, loads CPU TorchScript generator; `audio2mouth_cpu.py` explicitly selects `CPUExecutionProvider` when false; feature extractor defaults device `cpu` but upstream ASR is Chinese Paraformer. README claims 30 FPS CPU. CLI writes MP4 from a WAV, not proof of a streaming LiveKit service. Model download script pulls from ModelScope; weight/face rights not verified. | **Blocked POC**: no weights/license evidence. Need isolated CPU-only PyTorch wheel, remove CUDA/triton pins, test every Torch/ONNX provider and real 30-min streaming; do not modify production dependencies based on README. |
+| [OpenAvatarChat](https://github.com/HumanAIGC-Engineering/OpenAvatarChat) | Apache-2.0 | Modular ASR/LLM/TTS/avatar configurations, Dockerfile and CUDA-specific build script; latest release `0.6.0` observed. | Optional integration reference, not a replacement for existing LiveKit/Next.js. |
+| [OpenAvatarChat-WebUI](https://github.com/HumanAIGC-Engineering/OpenAvatarChat-WebUI) | Apache-2.0 | Vue 3/TypeScript/Vite/Electron frontend; separate from FriendConnect. | Do not replace original UI. |
+| [Avatarz](https://github.com/payner35/avatarz) | MIT code | `package.json` v0.1.0; browser-side WebAudio+WebGL with `three`, `@pixiv/three-vrm`, optional `onnxruntime-web`, MediaPipe, gsplat renderer; README describes 101 MB int8 neural model, ~500 ms audible delay for neural lip sync or ~100 ms classifier fallback. Sample head bundles have unclear rights and are not shipped. README says M-series Mac Chrome measured, Safari/Firefox/phones untested. Supports a procedural sprite renderer. | Candidate for browser POC once asset license/browser runtime can be verified. Not installed. |
+| [TalkingHead](https://github.com/met4citizen/TalkingHead) | MIT | Web avatar framework; v1.8.2 repo tag. | Optional, not added. |
+| [HeadAudio](https://github.com/met4citizen/HeadAudio) | MIT | Audio-driven viseme classifier, v1.1.0 tag; model artifact rights still require review. | Lightweight candidate. |
+| [three-vrm](https://github.com/pixiv/three-vrm) | MIT | VRM loader/renderer integration on Three.js; v3.7.0 tag. | VRM avatar rights separate; not needed for current `facecap.glb` pipeline. |
+| [Duix-Mobile](https://github.com/duixcom/Duix-Mobile) | GitHub NOASSERTION | Native Android/iOS SDK; bundled ONNX binaries in source; v2.0.1 tag. | No web integration; asset/SDK rights uncertain. |
+| [FeatherTalk](https://github.com/anliyuan/FeatherTalk) | Apache-2.0 | README describes training a personalized model from a 25 FPS human video. | Reject as prerequisite: requires training and consented likeness. |
+
+## Implemented, narrowly scoped fallback
+
+The existing `JaraHumanAvatar` uses a same-origin WebGL `facecap.glb` model documented at `public/avatar/NOTICE.md`. That notice describes three.js provenance but does **not** independently prove the original Face Cap likeness is production-redistributable; retain asset-rights review as release gate. When WebGL/model loading fails, it now renders a small **original procedural SVG** in `Jara2DFallback.tsx`, explicitly labeled AI and animated 2D. Its mouth responds to existing speaking amplitude without fetching assets; reduced-motion mode holds the mouth still. There is no video track for this fallback: `onCanvas(null)` means the publisher may use audio alone, or the stage reports a failure. Text chat remains available independently.
+
+`tests/jara/2d-fallback.test.ts` verifies markup/AI identity/no remote image; it is **not** a browser FPS test. No Avatarz dependency, model weight, Coolify or Owlee service was installed. PM2/Nginx are untouched.
+
+## CPU-only preflight implemented
+
+`scripts/jara-liteavatar-cpu-check.py` refuses missing reviewed source, licensed avatar, consented WAV, CPU-only Torch/ONNX packages, or model files; explicitly checks `torch.cuda.is_available() == false` and the loaded ONNX session uses only `CPUExecutionProvider`, then loads TorchScript weights on CPU. It does **not** execute the upstream CLI, which writes temporary JPEGs and invokes `os.system` shell commands, or measure streaming frames. Run `python3 scripts/jara-liteavatar-cpu-check.py --repo /isolated/reviewed/lite-avatar --avatar /isolated/licensed-avatar --audio /isolated/consented.wav` in an isolated Python environment; failure is exit 2 with `BLOCKED_EXTERNAL`. No weights are installed here. `tests/jara/liteavatar-preflight.test.ts` tests this fail-closed behavior, not inference. A CPU-compatible dependency lock must be validated on the target independently, rather than blindly replacing upstream CUDA pins with guessed package versions.
+
+The Jara group call UI now disables its otherwise misleading “ears” toggle because its server token cannot subscribe; this is deliberate until per-participant consent is enforceable. Text and publish-only media are separate capabilities.
+
+## Required proof before release
+
+On authorized CPU-only target, pin reviewed exact source commit and *separately licensed* models/avatar, create isolated CPU-only Python environment, assert `torch.cuda.is_available() == false` and every ONNX session provider is `CPUExecutionProvider`, benchmark LiteAvatar warm/cold streaming with consented audio, profile CPU/RAM/frame delivery for 30 minutes and concurrent sessions. Separately load Avatarz with licensed head under mobile/desktop browsers and measure WebGL, FPS, sync offset and memory against the SVG fallback; record actual app version, browser, device and low-power mode. Test LiveKit publish/reconnect, Bengali and English speech quality and end-to-end latency. Upstream FPS numbers are not FriendConnect measurements. Obtain owner release approval and backup/rollback evidence before production deployment.

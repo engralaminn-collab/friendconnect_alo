@@ -17,7 +17,7 @@ export function Composer({
   editing,
   onCancelEdit,
 }: {
-  onSend: (content: string, attachmentIds: string[], replyToId?: string | null) => Promise<void>
+  onSend: (content: string, attachmentIds: string[], replyToId?: string | null) => Promise<boolean>
   onTyping: (isTyping: boolean) => void
   replyingTo: MessageData | null
   onCancelReply: () => void
@@ -25,7 +25,9 @@ export function Composer({
   onCancelEdit: () => void
 }) {
   const [text, setText] = useState("")
-    const [uploading, setUploading] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sendFailed, setSendFailed] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [pendingAttachments, setPendingAttachments] = useState<string[]>([])
   const [pendingPreviews, setPendingPreviews] = useState<{ id: string; url: string; mime: string }[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
@@ -62,17 +64,30 @@ export function Composer({
 
   async function handleSend() {
     const trimmed = text.trim()
-    if (!trimmed && pendingAttachments.length === 0) return
+    if (sending || (!trimmed && pendingAttachments.length === 0)) return
     const replyToId = replyingTo?.id || null
     const isEdit = !!editing
-    await onSend(trimmed, pendingAttachments, isEdit ? null : replyToId)
-    setText("")
-    setPendingAttachments([])
-    setPendingPreviews([])
-    if (isEdit) onCancelEdit()
-    if (replyingTo) onCancelReply()
-    onTyping(false)
-    lastTypingFired.current = false
+    setSending(true)
+    setSendFailed(false)
+    try {
+      const sent = await onSend(trimmed, pendingAttachments, isEdit ? null : replyToId)
+      if (!sent) {
+        setSendFailed(true)
+        return
+      }
+      setText("")
+      setPendingAttachments([])
+      setPendingPreviews([])
+      if (isEdit) onCancelEdit()
+      if (replyingTo) onCancelReply()
+      onTyping(false)
+      lastTypingFired.current = false
+    } catch (error) {
+      setSendFailed(true)
+      toast.error(error instanceof Error ? error.message : "Send failed. Your draft is preserved.")
+    } finally {
+      setSending(false)
+    }
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -212,14 +227,16 @@ export function Composer({
         <Button
           onClick={handleSend}
           data-testid="chat-send"
-          aria-label="Send message"
-          disabled={!text.trim() && pendingAttachments.length === 0}
+          aria-label={sendFailed ? "Retry sending message" : "Send message"}
+          disabled={sending || (!text.trim() && pendingAttachments.length === 0)}
           className="rounded-full shrink-0 bg-emerald-500 hover:bg-emerald-600 text-white"
           size="icon"
         >
           <Send className="w-4 h-4" />
         </Button>
       </div>
+      {sendFailed && <p role="alert" className="mt-1 text-sm text-destructive">Not sent. Your draft and attachments are saved here. Tap retry to try again.</p>}
+      {sending && <p role="status" className="mt-1 text-sm text-muted-foreground">Sending…</p>}
     </div>
   )
 }
