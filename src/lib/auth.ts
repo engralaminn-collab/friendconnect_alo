@@ -153,7 +153,13 @@ export const authOptions: NextAuthOptions = {
     },
   },
   pages: { signIn: "/" },
-  secret: resolveSecret(),
+  // Resolve the signing secret lazily so importing this module (e.g. during
+  // `next build` page-data collection) never throws when NEXTAUTH_SECRET is
+  // unset in the build environment. The production guard still fires at
+  // request time, when NextAuth actually signs/verifies a session.
+  get secret() {
+    return resolveSecret()
+  },
   debug: false,
 }
 
