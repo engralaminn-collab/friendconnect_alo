@@ -8,6 +8,7 @@ import { aiChat, isAIConfigured } from '@/lib/ai'
 import { assertJaraEnabled } from '@/lib/jara-admin'
 import { rateLimit } from '@/lib/cache'
 import { buildJaraSystemPrompt } from '@/lib/jara-prompt'
+import { getActiveDirective } from '@/lib/jara-directive'
 import { buildJaraGroupConversationContext, isMessageDeletedForUser } from '@/lib/ai-input'
 
 // POST /api/jara/group — Jara responds in a group (requires consent + membership)
@@ -90,7 +91,7 @@ export async function POST(req: NextRequest) {
   try {
     reply = await aiChat(
       [{ role: 'user', content: providerContext }],
-      buildJaraSystemPrompt({}, 'group')
+      buildJaraSystemPrompt({ activeDirective: await getActiveDirective() }, 'group')
     )
   } catch {
     return errorJson('Jara language model is temporarily unavailable', 502)

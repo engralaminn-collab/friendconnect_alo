@@ -9,6 +9,7 @@ import { buildJaraConversationContext } from '@/lib/ai-input'
 import { assertJaraEnabled } from '@/lib/jara-admin'
 import { rateLimit } from '@/lib/cache'
 import { buildJaraSystemPrompt } from '@/lib/jara-prompt'
+import { getActiveDirective } from '@/lib/jara-directive'
 import { JARA_ID, JARA_DEFAULT_CONFIG } from '@/lib/jara'
 import { getVoiceCapability, synthesizeSpeechServer, transcribeAudioServer } from '@/lib/jara-voice'
 
@@ -113,7 +114,8 @@ export async function POST(req: NextRequest) {
         ? ' This is a live full-body office presentation video call where the user has placed their camera at presentation distance so they can be seen head-to-toe in formal office attire. Speak naturally and respectfully like a professional colleague/coach.'
         : ' This is a live video call with Jara.')
     : ''
-  const basePrompt = `${buildJaraSystemPrompt(jaraConfig, 'voice')}${presentationGuidance}`
+  const activeDirective = await getActiveDirective()
+  const basePrompt = `${buildJaraSystemPrompt({ ...(jaraConfig || {}), activeDirective }, 'voice')}${presentationGuidance}`
   const visionActivePrompt = `${basePrompt} A live consented camera frame from the user is attached. Directly observe ONLY what is genuinely visible in the frame (appearance, hairstyle, formal office attire, posture, framing, lighting) and give warm, respectful, constructive, conversational feedback in the user's language (Bangla, English, or Banglish). Never invent visual details you cannot clearly see. Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
   const noVisionHonestPrompt = `${basePrompt}${imageDataUrl ? ` IMPORTANT HONESTY RULE: The user shared their camera, but live visual analysis is NOT active on this turn (${visionCap.blockedReason || 'vision model unavailable'}). You CANNOT see their camera frame, hairstyle, outfit, or appearance right now. State this clearly and honestly, never guess or pretend to see what they look like, while still helping conversationally.` : ''} Treat the speech transcript as potentially imperfect; if an unclear word changes the meaning, ask a short clarification.`
 

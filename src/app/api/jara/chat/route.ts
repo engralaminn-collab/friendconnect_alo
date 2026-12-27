@@ -6,6 +6,7 @@ import { typedDb } from '@/lib/db-typed'
 import { aiChat, isAIConfigured, AIInputRejectedError } from '@/lib/ai'
 import { normalizeChatInput, buildJaraConversationContext } from '@/lib/ai-input'
 import { buildJaraSystemPrompt } from '@/lib/jara-prompt'
+import { getActiveDirective } from '@/lib/jara-directive'
 import { rateLimit } from '@/lib/cache'
 import { JARA_ID, parseInstructionToPatch, hashConfig, proposalExpiresAt, JARA_DEFAULT_CONFIG } from '@/lib/jara'
 import { getRendererCapability } from '@/lib/jara-renderer'
@@ -241,7 +242,8 @@ export async function POST(req: NextRequest) {
   } catch {}
   if (!jaraConfig) jaraConfig = { ...JARA_DEFAULT_CONFIG, version: 1 }
 
-  let systemPrompt = buildJaraSystemPrompt(jaraConfig, 'chat')
+  const activeDirective = await getActiveDirective()
+  let systemPrompt = buildJaraSystemPrompt({ ...(jaraConfig || {}), activeDirective }, 'chat')
 
   if (!isAIConfigured()) return errorJson('Jara language model is not configured', 503)
 

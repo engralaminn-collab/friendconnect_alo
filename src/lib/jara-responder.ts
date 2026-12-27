@@ -32,6 +32,7 @@ import { aiChatWithMetadata, getAIProvider, isAIConfigured, type AIChatResult } 
 import { authorize as authorizeAI, MODE_DEFAULT_SCOPES, publicAIIdentity, type AIIdentity } from '@/lib/ai-identity'
 import { buildJaraGroupConversationContext } from '@/lib/ai-input'
 import { buildJaraSystemPrompt } from '@/lib/jara-prompt'
+import { getActiveDirective } from '@/lib/jara-directive'
 import { JARA_ID } from '@/lib/jara'
 import { getLiveJaraConfig, writeJaraAudit } from '@/lib/jara-admin'
 import { emitRealtimeToUsers } from '@/lib/realtime-emit'
@@ -394,7 +395,8 @@ async function reply(sourceMessageId: string): Promise<JaraReplyOutcome> {
   }
 
   const channel = message.groupId ? 'group' : 'chat'
-  const systemPrompt = buildJaraSystemPrompt(config || {}, channel)
+  const activeDirective = await getActiveDirective()
+  const systemPrompt = buildJaraSystemPrompt({ ...(config || {}), activeDirective }, channel)
   const context = await buildContext(message)
 
   let completion: AIChatResult
