@@ -437,7 +437,7 @@ export default function Home() {
       {/* Connection indicator */}
       {socket && (
         <div className="fixed bottom-2 right-2 z-50">
-          <div className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-full bg-background border border-border shadow-sm ${socketReady ? "text-emerald-600" : "text-muted-foreground"}`}>
+          <div data-testid="realtime-indicator" className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-full bg-background border border-border shadow-sm ${socketReady ? "text-emerald-600" : "text-muted-foreground"}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${socketReady ? "bg-emerald-500" : "bg-zinc-400"}`} />
             {socketReady ? "Live" : "Connecting…"}
           </div>

@@ -86,6 +86,21 @@ export async function dumpDiagnostics(testInfo: TestInfo) {
     } catch {
       // ignore
     }
+    // Socket readiness can fail before the call flow begins. Record only the
+    // issuance status; the WS token response body is a credential and MUST
+    // NEVER be put in diagnostics or CI artifacts.
+    try {
+      const tokenResponse = await page.request.get('/api/auth/ws-token')
+      lines.push(`--- GET /api/auth/ws-token -> ${tokenResponse.status()} (body withheld)`)
+    } catch (error) {
+      lines.push(`--- GET /api/auth/ws-token failed: ${(error as Error).message.slice(0, 200)}`)
+    }
+    try {
+      const indicator = await page.getByTestId('realtime-indicator').innerText({ timeout: 1500 })
+      lines.push(`--- realtime indicator: ${indicator.slice(0, 80)}`)
+    } catch {
+      lines.push('--- realtime indicator: absent')
+    }
     // The same session's view of the data at failure time.
     for (const path of ['/api/me', '/api/conversations']) {
       try {
