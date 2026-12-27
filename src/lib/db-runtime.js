@@ -76,7 +76,7 @@ function resolveDbPath() {
 
 let sqlite
 let jaraSeeded = false
-let _seedPromise = Promise.resolve()
+let seedPromise = null
 /**
  * Seed the built-in Jara identity.
  *
@@ -87,60 +87,56 @@ let _seedPromise = Promise.resolve()
  */
 async function ensureJaraSeed() {
   if (jaraSeeded) return
-  jaraSeeded = true
-  try {
-    const prisma = sqlitePrisma
-    const jaraId = 'jara-ai-system-001'
+  const prisma = sqlitePrisma
+  const jaraId = 'jara-ai-system-001'
 
-    const existing = await prisma.user.findUnique({ where: { id: jaraId } })
-    if (!existing) {
-      await prisma.user.create({
-        data: {
-          id: jaraId,
-          email: 'jara@friendconnect.local',
-          username: 'jara',
-          passwordHash: '__JARA_SYSTEM__', // never a valid bcrypt hash: no password login
-          name: 'Jara',
-          role: 'jara',
-          bio: 'I am Jara — your friendly AI assistant. 🤖 I can chat in English, Bangla, and Banglish!',
-          status: 'AI Assistant • Online',
-          avatarUrl: '/jara-avatar.svg',
-          emailVerified: true,
-        },
-      })
-      await prisma.profile.create({
-        data: {
-          id: 'profile-jara-001',
-          userId: jaraId,
-          bio: 'AI Assistant — I am Jara, here to help you!',
-          profileVisibility: 'PUBLIC',
-          messagePermission: 'EVERYONE',
-          callPermission: 'EVERYONE',
-          verified: 'verified',
-        },
-      })
-    }
-
-    const live = await prisma.jaraConfig.findFirst({ where: { isLive: true } })
-    if (!live) {
-      const any = await prisma.jaraConfig.findFirst({})
-      if (!any) {
-        await prisma.jaraConfig.create({
-          data: {
-            version: 1,
-            colors: JSON.stringify({ primary: '#10b981', accent: '#0ea5e9' }),
-            isLive: true,
-            createdBy: jaraId,
-          },
-        })
-      } else {
-        await prisma.jaraConfig.updateMany({ where: {}, data: { isLive: false } })
-        await prisma.jaraConfig.update({ where: { id: any.id }, data: { isLive: true } })
-      }
-    }
-  } catch (e) {
-    console.warn('[jara] seed failed:', e.message)
+  const existing = await prisma.user.findUnique({ where: { id: jaraId } })
+  if (!existing) {
+    await prisma.user.create({
+      data: {
+        id: jaraId,
+        email: 'jara@friendconnect.local',
+        username: 'jara',
+        passwordHash: '__JARA_SYSTEM__', // never a valid bcrypt hash: no password login
+        name: 'Jara',
+        role: 'jara',
+        bio: 'I am Jara — your friendly AI assistant. 🤖 I can chat in English, Bangla, and Banglish!',
+        status: 'AI Assistant • Online',
+        avatarUrl: '/jara-avatar.svg',
+        emailVerified: true,
+      },
+    })
+    await prisma.profile.create({
+      data: {
+        id: 'profile-jara-001',
+        userId: jaraId,
+        bio: 'AI Assistant — I am Jara, here to help you!',
+        profileVisibility: 'PUBLIC',
+        messagePermission: 'EVERYONE',
+        callPermission: 'EVERYONE',
+        verified: 'verified',
+      },
+    })
   }
+
+  const live = await prisma.jaraConfig.findFirst({ where: { isLive: true } })
+  if (!live) {
+    const any = await prisma.jaraConfig.findFirst({})
+    if (!any) {
+      await prisma.jaraConfig.create({
+        data: {
+          version: 1,
+          colors: JSON.stringify({ primary: '#10b981', accent: '#0ea5e9' }),
+          isLive: true,
+          createdBy: jaraId,
+        },
+      })
+    } else {
+      await prisma.jaraConfig.updateMany({ where: {}, data: { isLive: false } })
+      await prisma.jaraConfig.update({ where: { id: any.id }, data: { isLive: true } })
+    }
+  }
+  jaraSeeded = true
 }
 
 function getSqlite() {
@@ -174,8 +170,8 @@ function getSqlite() {
         `Restore this database from a backup, or point DATABASE_URL at a new file to create a fresh one.`,
     )
   }
-  // Seed asynchronously; the promise is stored so tests can await it and so a
-  // failure is reported once instead of on every request.
+  // Initialize once per connection. A failed seed does not mark Jara ready;
+  // the failure is reported without turning ordinary database reads into 503s.
   seedPromise = ensureJaraSeed().catch((e) => {
     console.warn('[jara] seed failed:', e.message)
   })
@@ -1309,4 +1305,6 @@ module.exports = {
   wantsPrisma,
   mysqlConfigFromUrl,
   ensureInitialized,
+  // Allows startup checks and tests to await the optional Jara seed lifecycle.
+  waitForJaraSeed: () => seedPromise ?? Promise.resolve(),
 }

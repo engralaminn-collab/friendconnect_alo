@@ -68,7 +68,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
   const [asking, setAsking] = useState(false)
   const [askNote, setAskNote] = useState<string | null>(null)
   // Joining Jara to a room is not permission to transcribe its participants.
-  const [earsOn, setEarsOn] = useState(false)
+  const [earsOn] = useState(false)
   const [lastHeard, setLastHeard] = useState<string | null>(null)
   const [replyEmotion, setReplyEmotion] = useState<EmotionInference | null>(null)
 
@@ -125,7 +125,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
         const err: string = body?.error || `HTTP ${res.status}`
         if (res.status === 503) {
           setStageStatus("unavailable")
-          setStatusDetail("LiveKit SFU is not configured on this deployment — Jara appears locally only and cannot be published into the call.")
+          setStatusDetail(err || "Jara media is temporarily unavailable. No Jara track was published.")
         } else if (res.status === 403) {
           setStageStatus("disabled")
           setStatusDetail("Jara calls are disabled by a Super Admin.")
@@ -386,7 +386,8 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
       token: creds.token,
       canvas,
       audioTrack: jaraOutgoingAudioTrack(),
-      listen: earsOnRef.current,
+      // No subscription grant until every participant has revocable consent.
+      listen: false,
       onRemoteAudioTrack: (track) => {
         if (generation !== publisherGenerationRef.current) return
         remoteTracksRef.current.set(track.id, track)
@@ -695,17 +696,9 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
             className={`text-[10px] px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
               earsOn ? "border-sky-500/40 text-sky-300" : "border-zinc-600 text-zinc-400"
             }`}
-            title={earsOn ? "Jara can hear the room (AI) — tap to mute her ears" : "Jara is not listening — enable only after all participants agree to transcription"}
-            onClick={() => {
-              if (earsOnRef.current) {
-                earsOnRef.current = false
-                stopRecorder()
-              } else {
-                earsOnRef.current = true
-              }
-              setEarsOn(earsOnRef.current)
-            }}
-            aria-pressed={earsOn}
+            title="Group listening is unavailable until every participant can grant and revoke consent"
+            disabled
+            aria-pressed={false}
           >
             {earsOn ? <Ear className="w-3 h-3" /> : <EarOff className="w-3 h-3" />}
             {earsOn ? (publishing ? "Listening" : "Ears enabled") : "Ears off"}
@@ -713,7 +706,7 @@ export function JaraCallStage({ conversationId, socket }: JaraCallStageProps) {
         </div>
         <p className="text-[10px] leading-snug text-zinc-400">{statusDetail}</p>
         {stageStatus !== "already" && (
-          <p className="text-[10px] leading-snug text-zinc-400">Listening is off by default. Enable it only with every participant's consent; speech may be sent to the configured transcription service.</p>
+          <p className="text-[10px] leading-snug text-zinc-400">Group listening is unavailable until every participant can grant and revoke consent. Jara can still respond to authorized text messages.</p>
         )}
         {lastHeard && (
           <p className="text-[10px] text-sky-300/80 flex items-center gap-1 truncate" title={lastHeard}>

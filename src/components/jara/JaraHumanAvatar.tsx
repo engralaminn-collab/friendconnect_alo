@@ -41,6 +41,7 @@ import {
 } from "@/lib/jara-lipsync"
 import { expressionWeights, gazeTarget, type EmotionInference } from "@/lib/jara-expression"
 import { JaraMynahAvatar, type JaraMynahAvatarStatus } from "./JaraMynahAvatar"
+import { Jara2DFallback } from "./Jara2DFallback"
 
 export type JaraHumanMood = "idle" | "listening" | "thinking" | "speaking" | "interrupted"
 export type JaraRendererStatus = "loading" | "3d" | "fallback"
@@ -465,21 +466,7 @@ export function JaraHumanAvatar({
   }
 
   if (status === "fallback") {
-    return (
-      <div
-        className={`flex flex-col items-center justify-center rounded-2xl border border-amber-400/30 bg-zinc-900/80 text-center px-4 ${className}`}
-        style={{ width: box.w, height: box.h }}
-        role="img"
-        data-renderer-status="fallback"
-        aria-label="Jara AI avatar — 3D renderer unavailable on this device"
-      >
-        <div className="text-amber-300 text-xs font-semibold uppercase tracking-wide">Jara · AI Assistant</div>
-        <p className="mt-2 text-[11px] text-zinc-300 leading-snug">
-          3D human renderer is unavailable on this device (WebGL or model failed to load).
-          No image has been substituted.
-        </p>
-      </div>
-    )
+    return <Jara2DFallback mood={mood} speakingLevel={speakingLevel} reducedMotion={reducedMotion || prefersReducedMotion} size={box} className={className} />
   }
 
   return (

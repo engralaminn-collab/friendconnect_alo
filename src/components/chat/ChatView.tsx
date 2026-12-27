@@ -306,10 +306,12 @@ export function ChatView({
         if (!r.ok) throw new Error("Edit failed")
         const body = await r.json()
         setMessages((prev) => prev.map((m) => (m.id === editing.id ? body.message : m)))
+        onConversationChanged()
+        return true
       } catch (e: any) {
         toast.error(e.message || "Edit failed")
+        return false
       }
-      return
     }
     // Persist through REST first, then let the socket fan the message out.
     //
@@ -332,10 +334,12 @@ export function ChatView({
       })
       // Participants receive `message:new` over their own user room.
       if (socket?.connected) socket.emit("conversation:join", conversation.id)
+      onConversationChanged()
+      return true
     } catch (e: any) {
       toast.error(e.message || "Send failed")
+      return false
     }
-    onConversationChanged()
   }
 
   const handleTyping = (isTyping: boolean) => {

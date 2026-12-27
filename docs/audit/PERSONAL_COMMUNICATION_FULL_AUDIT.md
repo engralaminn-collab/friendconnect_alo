@@ -1,0 +1,888 @@
+# FriendConnect ALO — checkout inventory and initial audit
+
+Baseline and remote `main` at audit: `caa32309bf16d62925a1cac3699dfa128c9d7016`. Current branch: `arena/a0050f7a-friendconnect-alo`. Initial working tree clean. Remote `main` confirmed with `git ls-remote origin refs/heads/main` on 2026-12-27. This inventory is from the checkout, not an assertion about production.
+
+Counts: 703 tracked files; 156 API route files; 53 canonical Prisma models; 92 files named `.test.` or `.spec.`; one Next.js page (`src/app/page.tsx`); 74 tracked frontend components. A previous estimate of 694 textual files used a different definition; 675 files have common text/code extensions here. HTTP methods below are syntactic exported functions, not proof of reachability or UI wiring. 145 distinct `process.env.NAME` references in src and socket-server (including optional variables).
+
+Architecture: Next.js 16/React 19 UI and API; NextAuth credentials and legacy cookie sessions; SQLite runtime in `src/lib/db-runtime.js`, MySQL Prisma variant; Socket.IO `socket-server.js`; optional Redis adapter; optional LiveKit SFU and Coturn; PM2 and Docker configurations in repository. External providers (email, AI, S3, SMS) are optional and must not be implied to be self-hosted by default. No live host, DNS, secrets, server, backups or real devices were accessible or inspected. CI run 47558254436 points to the baseline and failed quality job; other jobs were skipped.
+
+Confirmed defects: `src/lib/db-runtime.js:79,179` mismatched seed identifier crashed SQLite initialization and caused database health 503; `socket-server.js:906` interpreted content normalization decision as a string; `src/components/chat/ChatView.tsx` caught send failures without notifying `Composer.tsx`, clearing unsent text/attachments. The last two were found by local review, not claimed as causes of the referenced CI run. See security report.
+
+**Not verified in this phase:** exhaustive click-by-click UI inventory, authenticated device matrix, production data compatibility, all authentication/visibility rules, multi-instance reliability, independent E2EE review. One page does not imply one screen: `src/components/chat` implements multiple views. API presence does not imply usable frontend controls. Existing legacy `mini-services/chat-service/index.ts` and `Group`/direct-message endpoints require migration review; do not delete legacy tables without verified backfill.
+
+## Tracked file inventory (baseline)
+
+- `.dockerignore`
+- `.env.example`
+- `.github/workflows/ci.yml`
+- `.gitignore`
+- `.nvmrc`
+- `.zscripts/build.sh`
+- `.zscripts/database-runtime-build.sh`
+- `.zscripts/dev.sh`
+- `.zscripts/mini-services-build.sh`
+- `.zscripts/mini-services-install.sh`
+- `.zscripts/mini-services-start.sh`
+- `.zscripts/python-runtime-build.sh`
+- `.zscripts/start.sh`
+- `Caddyfile`
+- `Caddyfile.production`
+- `Dockerfile`
+- `README.md`
+- `REVIEW.md`
+- `SECURITY.md`
+- `components.json`
+- `coturn/README.md`
+- `coturn/credentials.sh`
+- `coturn/firewall.sh`
+- `coturn/healthcheck.sh`
+- `coturn/install.sh`
+- `coturn/turnserver.conf`
+- `deploy/.env.example`
+- `deploy/Dockerfile.app`
+- `deploy/Dockerfile.chat-service`
+- `deploy/docker-compose.yml`
+- `deploy/learn.aloeducation.com/Caddyfile`
+- `deploy/learn.aloeducation.com/env.production.example`
+- `deploy/learn.aloeducation.com/mysql-setup.sql`
+- `deploy/livekit.yaml`
+- `docker-compose.mynah.yml`
+- `docker-compose.yml`
+- `docs/AI_ARCHITECTURE.md`
+- `docs/AI_EVALUATION_BASELINE.json`
+- `docs/AI_IDENTITY_AND_PERMISSIONS.md`
+- `docs/AI_PHASE_PLAN.md`
+- `docs/API_ACCEPTANCE_MATRIX.md`
+- `docs/ARCHITECTURE.md`
+- `docs/AUDIT_REMEDIATION_2026-11-28.md`
+- `docs/CALL_TEST_PROCEDURE.md`
+- `docs/CI_CD_AND_OPERATIONS.md`
+- `docs/CODING_AGENT_SECURITY.md`
+- `docs/DATABASE_ACCEPTANCE_REPORT.md`
+- `docs/DEPLOYMENT_AND_RECOVERY.md`
+- `docs/DEPLOY_LEARN_ALOEDUCATION.md`
+- `docs/DEPLOY_PANEL_ALOLABS.md`
+- `docs/DOCUMENT_SHARING_AND_RAG.md`
+- `docs/E2E_TEST_RESULTS.md`
+- `docs/ENTERPRISE.md`
+- `docs/FINAL_DELIVERY_REPORT.md`
+- `docs/FREE_FIRST_ARCHITECTURE.md`
+- `docs/IMPLEMENTATION_AUDIT.md`
+- `docs/INTEGRATION_RESEARCH_MATRIX.md`
+- `docs/JARA_AI_MODELS.md`
+- `docs/JARA_ARCHITECTURE.md`
+- `docs/JARA_BANGLA_VOICE_REPORT.md`
+- `docs/JARA_DEPENDENCY_INVENTORY.md`
+- `docs/JARA_DEPLOYMENT_AND_ROLLBACK.md`
+- `docs/JARA_DEPLOYMENT_GUIDE.md`
+- `docs/JARA_EXTERNAL_REQUIREMENTS.md`
+- `docs/JARA_LIVE_AVATAR.md`
+- `docs/JARA_MASTER_AUDIT.md`
+- `docs/JARA_MASTER_IMPLEMENTATION_AUDIT.md`
+- `docs/JARA_MEMORY_PRIVACY_DESIGN.md`
+- `docs/JARA_MESSAGING_ACCEPTANCE.md`
+- `docs/JARA_MULTIMODAL_ARCHITECTURE.md`
+- `docs/JARA_MYNAH_INTEGRATION.md`
+- `docs/JARA_OPEN_SOURCE_ADOPTION.md`
+- `docs/JARA_OPEN_SOURCE_LICENSE_AND_COMPATIBILITY.md`
+- `docs/JARA_OPEN_SOURCE_STACK.md`
+- `docs/JARA_PRIVACY_AND_CONSENT.md`
+- `docs/JARA_PROVIDER_CONFIGURATION.md`
+- `docs/JARA_TEST_EVIDENCE.md`
+- `docs/JARA_TEST_REPORT.md`
+- `docs/README.md`
+- `docs/REAL_PHONE_CALL_TEST.md`
+- `docs/RELEASE_REPORT.md`
+- `docs/REMEDIATION_EXECUTION_REPORT_2026-11-28.md`
+- `docs/REMEDIATION_MATRIX.md`
+- `docs/REMEDIATION_REPORT.md`
+- `docs/SECURITY_AUDIT.md`
+- `docs/SMS_AND_NOTIFICATION_ARCHITECTURE.md`
+- `docs/TESTING.md`
+- `docs/VOICE_VIDEO_ARCHITECTURE.md`
+- `docs/adr/0001-private-communications-architecture.md`
+- `docs/ai-gateway.md`
+- `docs/archive/AUDIT_FINAL.md`
+- `docs/archive/AUDIT_INITIAL.md`
+- `docs/archive/DATABASE_ACCEPTANCE_REPORT.md`
+- `docs/archive/E2E_TEST_RESULTS.md`
+- `docs/archive/IMPLEMENTATION_AUDIT.md`
+- `docs/archive/README.md`
+- `docs/archive/WORKLOG_HISTORY.md`
+- `docs/archive/agent-ctx/12-stories-full-stack-developer.md`
+- `docs/archive/agent-ctx/13-chat-features-full-stack-developer.md`
+- `docs/archive/agent-ctx/13-suggestions-full-stack-developer.md`
+- `docs/archive/agent-ctx/14-stories-online-full-stack-developer.md`
+- `docs/archive/agent-ctx/15-callstats-filepreview-full-stack-developer.md`
+- `docs/archive/agent-ctx/15-chat-edit-typing-full-stack-developer.md`
+- `docs/archive/agent-ctx/16-lastseen-filters-full-stack-developer.md`
+- `docs/archive/agent-ctx/16-search-pin-full-stack-developer.md`
+- `docs/archive/agent-ctx/17-reply-typing-full-stack-developer.md`
+- `docs/archive/agent-ctx/17-wallpaper-highlights-full-stack-developer.md`
+- `docs/archive/agent-ctx/18-schedule-reactions-full-stack-developer.md`
+- `docs/archive/agent-ctx/19-broadcast-storyviews-full-stack-developer.md`
+- `docs/archive/agent-ctx/20-folders-verify-full-stack-developer.md`
+- `docs/archive/agent-ctx/20-reminders-forward-full-stack-developer.md`
+- `docs/archive/agent-ctx/7-full-stack-developer.md`
+- `docs/archive/agent-ctx/8b-full-stack-developer.md`
+- `docs/archive/arena-backend-candidate/IMPORT-STATUS.md`
+- `docs/archive/arena-backend-candidate/server/README.md`
+- `docs/archive/arena-backend-candidate/server/package-lock.json`
+- `docs/archive/arena-backend-candidate/server/package.json`
+- `docs/archive/arena-backend-candidate/server/scripts/backup.sh`
+- `docs/archive/arena-backend-candidate/server/scripts/restore.sh`
+- `docs/archive/arena-backend-candidate/server/scripts/safe_extract.py`
+- `docs/archive/arena-backend-candidate/server/src/app.js`
+- `docs/archive/arena-backend-candidate/server/src/cli/create-admin.js`
+- `docs/archive/arena-backend-candidate/server/src/cli/migrate.js`
+- `docs/archive/arena-backend-candidate/server/src/config.js`
+- `docs/archive/arena-backend-candidate/server/src/http/errors.js`
+- `docs/archive/arena-backend-candidate/server/src/http/middleware.js`
+- `docs/archive/arena-backend-candidate/server/src/http/routes.js`
+- `docs/archive/arena-backend-candidate/server/src/http/upload.js`
+- `docs/archive/arena-backend-candidate/server/src/index.js`
+- `docs/archive/arena-backend-candidate/server/src/realtime/socket.js`
+- `docs/archive/arena-backend-candidate/server/src/security/passwords.js`
+- `docs/archive/arena-backend-candidate/server/src/security/tokens.js`
+- `docs/archive/arena-backend-candidate/server/src/services/auth.js`
+- `docs/archive/arena-backend-candidate/server/src/services/calls.js`
+- `docs/archive/arena-backend-candidate/server/src/services/chat.js`
+- `docs/archive/arena-backend-candidate/server/src/services/mailer.js`
+- `docs/archive/arena-backend-candidate/server/src/services/media.js`
+- `docs/archive/arena-backend-candidate/server/src/services/notifications.js`
+- `docs/audit/CHAT_SERVICE_DELETION_AUDIT.md`
+- `docs/audit/COMMUNICATIONS_CREATIVE_SOURCE_REVIEW.md`
+- `docs/audit/CYCLE_1_IMPLEMENTATION_REPORT.md`
+- `docs/audit/CYCLE_2_IMPLEMENTATION_REPORT.md`
+- `docs/audit/CYCLE_3_IMPLEMENTATION_REPORT.md`
+- `docs/audit/CYCLE_4_IMPLEMENTATION_REPORT.md`
+- `docs/audit/CYCLE_6_JARA_LIVEKIT_PARTICIPANT.md`
+- `docs/audit/CYCLE_7_DIGITAL_HUMAN_RESEARCH.md`
+- `docs/audit/CYCLE_8_IMPLEMENTATION_REPORT.md`
+- `docs/audit/DB_TYPING_ROADMAP.md`
+- `docs/audit/DISTRIBUTED_LOCKING_AUDIT.md`
+- `docs/audit/FINAL_DELIVERY_REPORT_2026-12-01.md`
+- `docs/audit/FINAL_EXECUTION_2026-12-01.md`
+- `docs/audit/FINDINGS_CROSSWALK.md`
+- `docs/audit/FREESBC_TELEPHONY_REVIEW.md`
+- `docs/audit/JARA_LIVE_FOLLOWUP.md`
+- `docs/audit/LEGACY_INVENTORY.md`
+- `docs/audit/OWNER_DECISIONS.md`
+- `docs/audit/PRE_PR_VALIDATION_2026-12-01.md`
+- `docs/audit/PRISMA_7_MIGRATION_PLAN.md`
+- `docs/audit/PRISMA_UPGRADE_ASSESSMENT.md`
+- `docs/audit/PRODUCT_BENCHMARK_FOLLOWUP.md`
+- `docs/audit/SECURE_AI_ENGINEERING_POC_RUNBOOK.md`
+- `docs/audit/SECURE_AI_ENGINEERING_REPOSITORY_ASSESSMENT.md`
+- `docs/audit/SECURE_AI_ENGINEERING_SECURITY_ARCHITECTURE.md`
+- `docs/audit/evidence/POC_BROWSER_VERIFICATION_2026-12-02.json`
+- `docs/deployment/PRODUCTION_VERIFICATION_REQUIRED.md`
+- `docs/e2ee-design.md`
+- `docs/free-self-hosted-stack.md`
+- `docs/group-calls.md`
+- `docs/open-source-ai-models.md`
+- `download/README.md`
+- `download/home.png`
+- `download/home2.png`
+- `download/settings-dark.png`
+- `download/welcome.png`
+- `e2e/serve.cjs`
+- `ecosystem.config.cjs`
+- `eslint.config.mjs`
+- `examples/websocket/frontend.tsx`
+- `examples/websocket/server.ts`
+- `mini-services/.gitkeep`
+- `mini-services/chat-service/bun.lock`
+- `mini-services/chat-service/index.ts`
+- `mini-services/chat-service/package.json`
+- `next-env.d.ts`
+- `next.config.ts`
+- `package-lock.json`
+- `package.json`
+- `playwright.config.ts`
+- `postcss.config.mjs`
+- `prisma/migrations/20260807120000_init/migration.sql`
+- `prisma/migrations/20261018000000_widen_text_columns/migration.sql`
+- `prisma/migrations/20261123000000_add_jara_governance_tables/migration.sql`
+- `prisma/migrations/20261123000100_add_social_conversation_tables/migration.sql`
+- `prisma/migrations/20261123000200_add_attachment_verificationtoken/migration.sql`
+- `prisma/migrations/20261124000000_complete_jara_tables/migration.sql`
+- `prisma/migrations/20261128000000_parity_repair_missing_columns/migration.sql`
+- `prisma/migrations/migration_lock.toml`
+- `prisma/schema.mysql.prisma`
+- `prisma/schema.prisma`
+- `prisma/schema.sqlite.prisma`
+- `public/avatar/NOTICE.md`
+- `public/avatar/README.md`
+- `public/avatar/basis_transcoder.js`
+- `public/avatar/basis_transcoder.wasm`
+- `public/avatar/facecap.glb`
+- `public/friendconnect-icon-192.png`
+- `public/friendconnect-icon-512.png`
+- `public/friendconnect-icon.svg`
+- `public/friendconnect-logo.png`
+- `public/jara-avatar.svg`
+- `public/manifest.json`
+- `public/robots.txt`
+- `public/sw.js`
+- `scripts/ai-evaluate.ts`
+- `scripts/audit-orphan-files.mjs`
+- `scripts/backfill-file-access.cjs`
+- `scripts/backup.sh`
+- `scripts/check-docker-manifest.mjs`
+- `scripts/check-env.mjs`
+- `scripts/check-provider-parity.mjs`
+- `scripts/check-schema-drift.mjs`
+- `scripts/compose-verify.sh`
+- `scripts/coturn-verify.mjs`
+- `scripts/deploy.sh`
+- `scripts/dev-all.cjs`
+- `scripts/docker-verify.sh`
+- `scripts/gateway.cjs`
+- `scripts/generate-mysql-migration.mjs`
+- `scripts/generate-parity-repair-migration.mjs`
+- `scripts/generate-schema-metadata.mjs`
+- `scripts/generate-schema-variants.mjs`
+- `scripts/generate-sqlite-ddl.mjs`
+- `scripts/generate-vapid.sh`
+- `scripts/healthcheck.sh`
+- `scripts/install.sh`
+- `scripts/lib/db-url-env.mjs`
+- `scripts/lib/prisma-parse.mjs`
+- `scripts/lib/schema-codegen.mjs`
+- `scripts/livekit-verify.mjs`
+- `scripts/load-env.cjs`
+- `scripts/mail-sink.cjs`
+- `scripts/migrate-mysql.sh`
+- `scripts/mysql-verify.sh`
+- `scripts/production-install.sh`
+- `scripts/report-e2e-failures.mjs`
+- `scripts/report-integration-failures.mjs`
+- `scripts/report-verification-failures.mjs`
+- `scripts/restart.sh`
+- `scripts/restore.sh`
+- `scripts/rollback.sh`
+- `scripts/run-chat-and-verify.sh`
+- `scripts/secdept-preview-verify.mjs`
+- `scripts/secdept-rollback-verify.sh`
+- `scripts/security-regression.cjs`
+- `scripts/sqlite-to-mysql.cjs`
+- `scripts/supervise-chat.sh`
+- `scripts/test-jara-e2e.cjs`
+- `scripts/test-jara-governance.cjs`
+- `scripts/turn-server.js`
+- `socket-server.js`
+- `src/app/api/2fa/disable/route.ts`
+- `src/app/api/2fa/setup/route.ts`
+- `src/app/api/2fa/verify/route.ts`
+- `src/app/api/admin/analytics/route.ts`
+- `src/app/api/admin/audit/route.ts`
+- `src/app/api/admin/engineering-agent/route.ts`
+- `src/app/api/admin/engineering-department/route.ts`
+- `src/app/api/ai/chat/route.ts`
+- `src/app/api/ai/models/route.ts`
+- `src/app/api/ai/moderate/route.ts`
+- `src/app/api/ai/status/route.ts`
+- `src/app/api/ai/summarize/route.ts`
+- `src/app/api/ai/transcribe/route.ts`
+- `src/app/api/ai/translate/route.ts`
+- `src/app/api/auth/[...nextauth]/route.ts`
+- `src/app/api/auth/forgot/route.ts`
+- `src/app/api/auth/login/route.ts`
+- `src/app/api/auth/logout/route.ts`
+- `src/app/api/auth/me/route.ts`
+- `src/app/api/auth/register/route.ts`
+- `src/app/api/auth/reset-password/route.ts`
+- `src/app/api/auth/token/route.ts`
+- `src/app/api/auth/verify-otp/route.ts`
+- `src/app/api/auth/ws-token/route.ts`
+- `src/app/api/blocks/[id]/route.ts`
+- `src/app/api/blocks/route.ts`
+- `src/app/api/broadcasts/route.ts`
+- `src/app/api/calls/group/route.ts`
+- `src/app/api/calls/route.ts`
+- `src/app/api/calls/stats/route.ts`
+- `src/app/api/conversations/[id]/messages/route.ts`
+- `src/app/api/conversations/[id]/messages/search/route.ts`
+- `src/app/api/conversations/[id]/preferences/route.ts`
+- `src/app/api/conversations/route.ts`
+- `src/app/api/conversations/self/route.ts`
+- `src/app/api/email/resend/route.ts`
+- `src/app/api/email/verify/route.ts`
+- `src/app/api/files/[id]/route.ts`
+- `src/app/api/files/upload/route.ts`
+- `src/app/api/friends/[id]/route.ts`
+- `src/app/api/friends/blocked/route.ts`
+- `src/app/api/friends/close/route.ts`
+- `src/app/api/friends/online/route.ts`
+- `src/app/api/friends/request/[id]/accept/route.ts`
+- `src/app/api/friends/request/[id]/cancel/route.ts`
+- `src/app/api/friends/request/[id]/reject/route.ts`
+- `src/app/api/friends/requests/route.ts`
+- `src/app/api/friends/route.ts`
+- `src/app/api/friends/suggestions/route.ts`
+- `src/app/api/groups/[id]/members/route.ts`
+- `src/app/api/groups/[id]/messages/route.ts`
+- `src/app/api/groups/[id]/route.ts`
+- `src/app/api/groups/route.ts`
+- `src/app/api/health/route.ts`
+- `src/app/api/jara/appearance-profiles/[id]/route.ts`
+- `src/app/api/jara/appearance-profiles/route.ts`
+- `src/app/api/jara/assets/[id]/route.ts`
+- `src/app/api/jara/assets/route.ts`
+- `src/app/api/jara/assets/upload/route.ts`
+- `src/app/api/jara/call/[sessionId]/route.ts`
+- `src/app/api/jara/call/route.ts`
+- `src/app/api/jara/calls-status/route.ts`
+- `src/app/api/jara/chat/route.ts`
+- `src/app/api/jara/command-center/route.ts`
+- `src/app/api/jara/config/route.ts`
+- `src/app/api/jara/consents/route.ts`
+- `src/app/api/jara/documents/[id]/route.ts`
+- `src/app/api/jara/documents/query/route.ts`
+- `src/app/api/jara/documents/route.ts`
+- `src/app/api/jara/donors/route.ts`
+- `src/app/api/jara/emergency/route.ts`
+- `src/app/api/jara/group/consent/route.ts`
+- `src/app/api/jara/group/route.ts`
+- `src/app/api/jara/health/route.ts`
+- `src/app/api/jara/history/route.ts`
+- `src/app/api/jara/jobs/[id]/route.ts`
+- `src/app/api/jara/jobs/route.ts`
+- `src/app/api/jara/knowledge/route.ts`
+- `src/app/api/jara/meeting-integrations/route.ts`
+- `src/app/api/jara/meetings/[id]/route.ts`
+- `src/app/api/jara/meetings/route.ts`
+- `src/app/api/jara/memory/route.ts`
+- `src/app/api/jara/mynah/session/route.ts`
+- `src/app/api/jara/presentation/route.ts`
+- `src/app/api/jara/profile/route.ts`
+- `src/app/api/jara/proposals/[id]/approve/route.ts`
+- `src/app/api/jara/proposals/[id]/reject/route.ts`
+- `src/app/api/jara/proposals/route.ts`
+- `src/app/api/jara/renderer/render/route.ts`
+- `src/app/api/jara/renderer/status/route.ts`
+- `src/app/api/jara/respond/route.ts`
+- `src/app/api/jara/rollback/route.ts`
+- `src/app/api/jara/sms/route.ts`
+- `src/app/api/jara/sms/send/route.ts`
+- `src/app/api/jara/sms/webhook/route.ts`
+- `src/app/api/jara/status-summary/route.ts`
+- `src/app/api/jara/tools/route.ts`
+- `src/app/api/jara/tools/run/route.ts`
+- `src/app/api/jara/tts/route.ts`
+- `src/app/api/jara/voice-turn/route.ts`
+- `src/app/api/jara/voice/route.ts`
+- `src/app/api/livekit/jara-participant/route.ts`
+- `src/app/api/livekit/token/route.ts`
+- `src/app/api/me/public-key/route.ts`
+- `src/app/api/me/route.ts`
+- `src/app/api/messages/[id]/delete/route.ts`
+- `src/app/api/messages/[id]/edit/route.ts`
+- `src/app/api/messages/[id]/pin/route.ts`
+- `src/app/api/messages/[id]/react/route.ts`
+- `src/app/api/messages/[id]/reactions/route.ts`
+- `src/app/api/messages/[id]/remind/route.ts`
+- `src/app/api/messages/[id]/route.ts`
+- `src/app/api/messages/[id]/star/route.ts`
+- `src/app/api/messages/conversations/route.ts`
+- `src/app/api/messages/drafts/route.ts`
+- `src/app/api/messages/export/route.ts`
+- `src/app/api/messages/forward/route.ts`
+- `src/app/api/messages/location/route.ts`
+- `src/app/api/messages/preferences/route.ts`
+- `src/app/api/messages/reminders/route.ts`
+- `src/app/api/messages/route.ts`
+- `src/app/api/messages/scheduled/route.ts`
+- `src/app/api/messages/search/route.ts`
+- `src/app/api/messages/starred/route.ts`
+- `src/app/api/metrics/route.ts`
+- `src/app/api/notifications/route.ts`
+- `src/app/api/polls/[id]/vote/route.ts`
+- `src/app/api/polls/create/route.ts`
+- `src/app/api/posts/[id]/comment/route.ts`
+- `src/app/api/posts/[id]/react/route.ts`
+- `src/app/api/posts/route.ts`
+- `src/app/api/presence/route.ts`
+- `src/app/api/push/send/route.ts`
+- `src/app/api/push/subscribe/route.ts`
+- `src/app/api/push/unsubscribe/route.ts`
+- `src/app/api/push/vapid/route.ts`
+- `src/app/api/quota/route.ts`
+- `src/app/api/reports/route.ts`
+- `src/app/api/sessions/[id]/route.ts`
+- `src/app/api/sessions/route.ts`
+- `src/app/api/setup/route.ts`
+- `src/app/api/stories/[id]/highlight/route.ts`
+- `src/app/api/stories/[id]/reactions/route.ts`
+- `src/app/api/stories/[id]/replies/route.ts`
+- `src/app/api/stories/[id]/route.ts`
+- `src/app/api/stories/[id]/view/route.ts`
+- `src/app/api/stories/[id]/views/route.ts`
+- `src/app/api/stories/route.ts`
+- `src/app/api/users/[id]/public-key/route.ts`
+- `src/app/api/users/[id]/route.ts`
+- `src/app/api/users/me/route.ts`
+- `src/app/api/users/search/route.ts`
+- `src/app/api/verify/route.ts`
+- `src/app/api/webrtc/config/route.ts`
+- `src/app/api/webrtc/diagnostics/route.ts`
+- `src/app/api/webrtc/health/route.ts`
+- `src/app/globals.css`
+- `src/app/layout.tsx`
+- `src/app/page.tsx`
+- `src/components/PWAInstallPrompt.tsx`
+- `src/components/chat/AuthScreen.tsx`
+- `src/components/chat/Avatar.tsx`
+- `src/components/chat/CallView.tsx`
+- `src/components/chat/ChatView.tsx`
+- `src/components/chat/CommunicationsWorkspace.tsx`
+- `src/components/chat/Composer.tsx`
+- `src/components/chat/CreativeStudio.tsx`
+- `src/components/chat/EmojiPicker.tsx`
+- `src/components/chat/GroupCallView.tsx`
+- `src/components/chat/IncomingCallModal.tsx`
+- `src/components/chat/JaraCallStage.tsx`
+- `src/components/chat/MessageItem.tsx`
+- `src/components/chat/NewChatModal.tsx`
+- `src/components/chat/NotificationsPanel.tsx`
+- `src/components/chat/ProfileModal.tsx`
+- `src/components/chat/Sidebar.tsx`
+- `src/components/jara/JaraAvatar.tsx`
+- `src/components/jara/JaraChat.tsx`
+- `src/components/jara/JaraConfigCenter.tsx`
+- `src/components/jara/JaraHumanAvatar.tsx`
+- `src/components/jara/JaraMynahAvatar.tsx`
+- `src/components/jara/JaraOfficeAvatar.tsx`
+- `src/components/jara/JaraVoiceCall.tsx`
+- `src/components/providers.tsx`
+- `src/components/theme-provider.tsx`
+- `src/components/ui/accordion.tsx`
+- `src/components/ui/alert-dialog.tsx`
+- `src/components/ui/alert.tsx`
+- `src/components/ui/aspect-ratio.tsx`
+- `src/components/ui/avatar.tsx`
+- `src/components/ui/badge.tsx`
+- `src/components/ui/breadcrumb.tsx`
+- `src/components/ui/button.tsx`
+- `src/components/ui/calendar.tsx`
+- `src/components/ui/card.tsx`
+- `src/components/ui/carousel.tsx`
+- `src/components/ui/chart.tsx`
+- `src/components/ui/checkbox.tsx`
+- `src/components/ui/collapsible.tsx`
+- `src/components/ui/command.tsx`
+- `src/components/ui/context-menu.tsx`
+- `src/components/ui/dialog.tsx`
+- `src/components/ui/drawer.tsx`
+- `src/components/ui/dropdown-menu.tsx`
+- `src/components/ui/form.tsx`
+- `src/components/ui/hover-card.tsx`
+- `src/components/ui/input-otp.tsx`
+- `src/components/ui/input.tsx`
+- `src/components/ui/label.tsx`
+- `src/components/ui/menubar.tsx`
+- `src/components/ui/navigation-menu.tsx`
+- `src/components/ui/pagination.tsx`
+- `src/components/ui/popover.tsx`
+- `src/components/ui/progress.tsx`
+- `src/components/ui/radio-group.tsx`
+- `src/components/ui/resizable.tsx`
+- `src/components/ui/scroll-area.tsx`
+- `src/components/ui/select.tsx`
+- `src/components/ui/separator.tsx`
+- `src/components/ui/sheet.tsx`
+- `src/components/ui/sidebar.tsx`
+- `src/components/ui/skeleton.tsx`
+- `src/components/ui/slider.tsx`
+- `src/components/ui/sonner.tsx`
+- `src/components/ui/switch.tsx`
+- `src/components/ui/table.tsx`
+- `src/components/ui/tabs.tsx`
+- `src/components/ui/textarea.tsx`
+- `src/components/ui/toast.tsx`
+- `src/components/ui/toaster.tsx`
+- `src/components/ui/toggle-group.tsx`
+- `src/components/ui/toggle.tsx`
+- `src/components/ui/tooltip.tsx`
+- `src/hooks/use-mobile.ts`
+- `src/hooks/use-toast.ts`
+- `src/hooks/useJaraMynah.ts`
+- `src/lib/ai-evaluation.ts`
+- `src/lib/ai-gateway.ts`
+- `src/lib/ai-identity.ts`
+- `src/lib/ai-input.ts`
+- `src/lib/ai.ts`
+- `src/lib/api-errors.ts`
+- `src/lib/api.ts`
+- `src/lib/audit.ts`
+- `src/lib/auth.ts`
+- `src/lib/authz.ts`
+- `src/lib/cache.ts`
+- `src/lib/call-sweep.cjs`
+- `src/lib/constants.ts`
+- `src/lib/db-backend.ts`
+- `src/lib/db-migrations.cjs`
+- `src/lib/db-runtime.d.ts`
+- `src/lib/db-runtime.js`
+- `src/lib/db-typed.ts`
+- `src/lib/db.ts`
+- `src/lib/email.ts`
+- `src/lib/engineering-agent/policy.ts`
+- `src/lib/engineering-agent/sms-bridge.ts`
+- `src/lib/engineering-agent/tools.ts`
+- `src/lib/exclusive-task.ts`
+- `src/lib/file-access.cjs`
+- `src/lib/file-access.ts`
+- `src/lib/friendship.ts`
+- `src/lib/http-range.cjs`
+- `src/lib/ice.ts`
+- `src/lib/ip-rate-budget.ts`
+- `src/lib/jara-admin.ts`
+- `src/lib/jara-audio-bus.ts`
+- `src/lib/jara-call-session.ts`
+- `src/lib/jara-expression.ts`
+- `src/lib/jara-flashtalk-renderer.ts`
+- `src/lib/jara-flashtalk.ts`
+- `src/lib/jara-guardrails.ts`
+- `src/lib/jara-jobs.ts`
+- `src/lib/jara-knowledge.ts`
+- `src/lib/jara-lipsync.ts`
+- `src/lib/jara-live-sweep.ts`
+- `src/lib/jara-media-publisher.ts`
+- `src/lib/jara-media.ts`
+- `src/lib/jara-memory-policy.ts`
+- `src/lib/jara-mynah-client.ts`
+- `src/lib/jara-mynah.ts`
+- `src/lib/jara-presentation.ts`
+- `src/lib/jara-prompt.ts`
+- `src/lib/jara-renderer.ts`
+- `src/lib/jara-responder.ts`
+- `src/lib/jara-route-guards.ts`
+- `src/lib/jara-scanner.ts`
+- `src/lib/jara-sms-signature.ts`
+- `src/lib/jara-sms.ts`
+- `src/lib/jara-tools.ts`
+- `src/lib/jara-vad.ts`
+- `src/lib/jara-voice-providers.ts`
+- `src/lib/jara-voice-turn.ts`
+- `src/lib/jara-voice.ts`
+- `src/lib/jara.ts`
+- `src/lib/livekit-jara-token.ts`
+- `src/lib/logger.ts`
+- `src/lib/mentions.ts`
+- `src/lib/message-page.ts`
+- `src/lib/metrics-auth.ts`
+- `src/lib/one-time-code.ts`
+- `src/lib/paths.ts`
+- `src/lib/profanity.ts`
+- `src/lib/push.ts`
+- `src/lib/rag/chunker.ts`
+- `src/lib/rag/embeddings.ts`
+- `src/lib/rag/extractors.ts`
+- `src/lib/rag/query.ts`
+- `src/lib/rag/store.ts`
+- `src/lib/realtime-emit.ts`
+- `src/lib/schema-metadata.cjs`
+- `src/lib/secure-engineering/approvals.ts`
+- `src/lib/secure-engineering/audit.ts`
+- `src/lib/secure-engineering/evidence.ts`
+- `src/lib/secure-engineering/permissions.ts`
+- `src/lib/secure-engineering/registry.ts`
+- `src/lib/secure-engineering/secure-exec.ts`
+- `src/lib/secure-engineering/self-assessment.ts`
+- `src/lib/secure-engineering/self-correction.ts`
+- `src/lib/secure-engineering/sms-commands.ts`
+- `src/lib/serialize.ts`
+- `src/lib/session-registry.cjs`
+- `src/lib/session-sweep.cjs`
+- `src/lib/session-token.cjs`
+- `src/lib/session.ts`
+- `src/lib/socket-security.cjs`
+- `src/lib/socket-security.d.cts`
+- `src/lib/socket.ts`
+- `src/lib/sqlite-ddl.cjs`
+- `src/lib/storage.ts`
+- `src/lib/story-access.ts`
+- `src/lib/story-sweep.cjs`
+- `src/lib/totp.ts`
+- `src/lib/two-factor.ts`
+- `src/lib/upload-security.cjs`
+- `src/lib/url-safety.ts`
+- `src/lib/utils.ts`
+- `src/lib/webrtc.ts`
+- `src/lib/write-limit.ts`
+- `src/lib/ws-token.cjs`
+- `src/proxy.ts`
+- `tailwind.config.ts`
+- `tests/ai/ai-evaluation.test.ts`
+- `tests/ai/ai-guardrails.test.ts`
+- `tests/ai/ai-input.test.ts`
+- `tests/ai/ai-routing.test.ts`
+- `tests/ai/evaluation-scenarios.json`
+- `tests/ai/evaluation-scenarios.test.ts`
+- `tests/ai/jara-prompt.test.ts`
+- `tests/database-runtime-build.sh`
+- `tests/e2e/01-auth.spec.ts`
+- `tests/e2e/02-chat.spec.ts`
+- `tests/e2e/03-webrtc-call.spec.ts`
+- `tests/e2e/04-group-call.spec.ts`
+- `tests/e2e/05-livekit-media.spec.ts`
+- `tests/e2e/06-jara-consent.spec.ts`
+- `tests/e2e/07-communications-studio.spec.ts`
+- `tests/e2e/08-profile-notifications.spec.ts`
+- `tests/e2e/contract.spec.ts`
+- `tests/e2e/support.ts`
+- `tests/integration/authz-drift.test.cjs`
+- `tests/integration/call-sweep.test.cjs`
+- `tests/integration/db-runtime-correctness.test.cjs`
+- `tests/integration/db-runtime.test.cjs`
+- `tests/integration/dev-preview-smoke.test.cjs`
+- `tests/integration/friends.test.cjs`
+- `tests/integration/friendship-state-machine.test.ts`
+- `tests/integration/jara-user.test.cjs`
+- `tests/integration/jara-voice-turn.test.cjs`
+- `tests/integration/livekit-jara-participant.test.cjs`
+- `tests/integration/message-pagination.test.ts`
+- `tests/integration/messages-hardening.test.cjs`
+- `tests/integration/otp-and-backup-codes.test.ts`
+- `tests/integration/polls.test.cjs`
+- `tests/integration/redis-multi-instance.test.cjs`
+- `tests/integration/rest-fallback-and-2fa.test.cjs`
+- `tests/integration/routes-and-jara.test.cjs`
+- `tests/integration/security.test.cjs`
+- `tests/integration/session-api.test.cjs`
+- `tests/integration/session-sweep-live.test.cjs`
+- `tests/integration/session-sweep.test.cjs`
+- `tests/integration/sms-webhook-and-call-api.test.cjs`
+- `tests/integration/socket-authz.test.cjs`
+- `tests/integration/socket-conversation.test.cjs`
+- `tests/integration/story-sweep.test.cjs`
+- `tests/integration/streaming-orphan-backup.test.cjs`
+- `tests/jara/capabilities.test.ts`
+- `tests/jara/flashtalk-protocol.test.ts`
+- `tests/jara/flashtalk-renderer.test.ts`
+- `tests/jara/jara-live-sweep.test.ts`
+- `tests/jara/jara-media-and-voice.test.ts`
+- `tests/jara/jara-voice-turn.test.ts`
+- `tests/jara/media.test.ts`
+- `tests/jara/mynah-routes.test.ts`
+- `tests/jara/mynah.test.ts`
+- `tests/jara/parseInstruction.test.ts`
+- `tests/jara/sms-signature.test.ts`
+- `tests/jara/tools.test.ts`
+- `tests/python-runtime-build.sh`
+- `tests/python-runtime-container.sh`
+- `tests/security/ai-gateway.test.cjs`
+- `tests/security/ai-identity.test.cjs`
+- `tests/security/auth-session-cache-hardening.test.ts`
+- `tests/security/ci-annotations.test.cjs`
+- `tests/security/compose-coturn.test.cjs`
+- `tests/security/conversation-block.test.cjs`
+- `tests/security/docker-manifest.test.cjs`
+- `tests/security/engineering-agent.test.ts`
+- `tests/security/engineering-department.test.ts`
+- `tests/security/error-leak-guard.test.cjs`
+- `tests/security/file-access.test.ts`
+- `tests/security/http-range.test.cjs`
+- `tests/security/jara-governance-hardening.test.ts`
+- `tests/security/ops-and-runtime-hardening.test.ts`
+- `tests/security/ops-disclosure.test.ts`
+- `tests/security/pr27-audit-closures.test.ts`
+- `tests/security/provider-parity.test.cjs`
+- `tests/security/proxy-headers.test.ts`
+- `tests/security/rag-and-memory.test.ts`
+- `tests/security/realtime-and-frontend-hardening.test.ts`
+- `tests/security/redis-failure.test.cjs`
+- `tests/security/remaining-work-regressions.test.ts`
+- `tests/security/reply-idor-and-file-grants.test.ts`
+- `tests/security/rest-authz-and-ssrf.test.ts`
+- `tests/security/runtime-verifiers.test.cjs`
+- `tests/security/schema-variants.test.cjs`
+- `tests/security/second-factor.test.ts`
+- `tests/security/session-registry.test.cjs`
+- `tests/security/session-token-digest.test.cjs`
+- `tests/security/socket-security.test.cjs`
+- `tests/security/story-access.test.ts`
+- `tests/security/upload-security.test.cjs`
+- `tests/security/write-limit.test.ts`
+- `tests/support/temp-db.ts`
+- `tests/unit/db-typed.test.ts`
+- `tests/unit/exclusive-task.test.ts`
+- `tests/unit/jara-lipsync.test.ts`
+- `tests/unit/livekit-jara-token.test.ts`
+- `tests/unit/pwa-jara-and-agent-bridge.test.ts`
+- `tests/unit/rate-limit-budget.test.ts`
+- `tsconfig.json`
+- `upload/.gitkeep`
+
+## API route methods (baseline)
+
+- `src/app/api/2fa/disable/route.ts: POST`
+- `src/app/api/2fa/setup/route.ts: POST`
+- `src/app/api/2fa/verify/route.ts: POST`
+- `src/app/api/admin/analytics/route.ts: GET`
+- `src/app/api/admin/audit/route.ts: GET`
+- `src/app/api/admin/engineering-agent/route.ts: GET, POST`
+- `src/app/api/admin/engineering-department/route.ts: GET, POST`
+- `src/app/api/ai/chat/route.ts: POST`
+- `src/app/api/ai/models/route.ts: GET`
+- `src/app/api/ai/moderate/route.ts: POST`
+- `src/app/api/ai/status/route.ts: GET`
+- `src/app/api/ai/summarize/route.ts: POST`
+- `src/app/api/ai/transcribe/route.ts: POST`
+- `src/app/api/ai/translate/route.ts: POST`
+- `src/app/api/auth/[...nextauth]/route.ts: indirect/inspect`
+- `src/app/api/auth/forgot/route.ts: POST`
+- `src/app/api/auth/login/route.ts: POST`
+- `src/app/api/auth/logout/route.ts: POST`
+- `src/app/api/auth/me/route.ts: GET`
+- `src/app/api/auth/register/route.ts: POST`
+- `src/app/api/auth/reset-password/route.ts: POST`
+- `src/app/api/auth/token/route.ts: GET`
+- `src/app/api/auth/verify-otp/route.ts: POST`
+- `src/app/api/auth/ws-token/route.ts: GET`
+- `src/app/api/blocks/[id]/route.ts: DELETE`
+- `src/app/api/blocks/route.ts: GET, POST`
+- `src/app/api/broadcasts/route.ts: GET, POST, DELETE`
+- `src/app/api/calls/group/route.ts: POST`
+- `src/app/api/calls/route.ts: GET, POST`
+- `src/app/api/calls/stats/route.ts: GET`
+- `src/app/api/conversations/[id]/messages/route.ts: GET, POST, PATCH`
+- `src/app/api/conversations/[id]/messages/search/route.ts: GET`
+- `src/app/api/conversations/[id]/preferences/route.ts: PATCH`
+- `src/app/api/conversations/route.ts: GET, POST`
+- `src/app/api/conversations/self/route.ts: POST`
+- `src/app/api/email/resend/route.ts: POST`
+- `src/app/api/email/verify/route.ts: POST`
+- `src/app/api/files/[id]/route.ts: HEAD, GET`
+- `src/app/api/files/upload/route.ts: POST`
+- `src/app/api/friends/[id]/route.ts: DELETE`
+- `src/app/api/friends/blocked/route.ts: GET`
+- `src/app/api/friends/close/route.ts: GET, POST`
+- `src/app/api/friends/online/route.ts: GET`
+- `src/app/api/friends/request/[id]/accept/route.ts: POST`
+- `src/app/api/friends/request/[id]/cancel/route.ts: POST`
+- `src/app/api/friends/request/[id]/reject/route.ts: POST`
+- `src/app/api/friends/requests/route.ts: GET`
+- `src/app/api/friends/route.ts: GET, POST`
+- `src/app/api/friends/suggestions/route.ts: GET`
+- `src/app/api/groups/[id]/members/route.ts: POST, DELETE`
+- `src/app/api/groups/[id]/messages/route.ts: GET`
+- `src/app/api/groups/[id]/route.ts: GET`
+- `src/app/api/groups/route.ts: GET, POST`
+- `src/app/api/health/route.ts: GET`
+- `src/app/api/jara/appearance-profiles/[id]/route.ts: PUT, DELETE`
+- `src/app/api/jara/appearance-profiles/route.ts: GET, POST`
+- `src/app/api/jara/assets/[id]/route.ts: PATCH`
+- `src/app/api/jara/assets/route.ts: GET, POST`
+- `src/app/api/jara/assets/upload/route.ts: POST`
+- `src/app/api/jara/call/[sessionId]/route.ts: GET, POST, DELETE`
+- `src/app/api/jara/call/route.ts: GET, POST`
+- `src/app/api/jara/calls-status/route.ts: GET`
+- `src/app/api/jara/chat/route.ts: POST`
+- `src/app/api/jara/command-center/route.ts: GET`
+- `src/app/api/jara/config/route.ts: GET, PUT`
+- `src/app/api/jara/consents/route.ts: GET, POST`
+- `src/app/api/jara/documents/[id]/route.ts: DELETE`
+- `src/app/api/jara/documents/query/route.ts: POST`
+- `src/app/api/jara/documents/route.ts: GET, POST`
+- `src/app/api/jara/donors/route.ts: GET, POST, PATCH`
+- `src/app/api/jara/emergency/route.ts: GET, POST`
+- `src/app/api/jara/group/consent/route.ts: GET, POST`
+- `src/app/api/jara/group/route.ts: POST`
+- `src/app/api/jara/health/route.ts: GET`
+- `src/app/api/jara/history/route.ts: GET`
+- `src/app/api/jara/jobs/[id]/route.ts: PATCH`
+- `src/app/api/jara/jobs/route.ts: GET`
+- `src/app/api/jara/knowledge/route.ts: GET, POST`
+- `src/app/api/jara/meeting-integrations/route.ts: GET, POST`
+- `src/app/api/jara/meetings/[id]/route.ts: GET, PATCH`
+- `src/app/api/jara/meetings/route.ts: GET, POST`
+- `src/app/api/jara/memory/route.ts: GET, POST, DELETE`
+- `src/app/api/jara/mynah/session/route.ts: POST`
+- `src/app/api/jara/presentation/route.ts: GET, POST`
+- `src/app/api/jara/profile/route.ts: GET`
+- `src/app/api/jara/proposals/[id]/approve/route.ts: POST`
+- `src/app/api/jara/proposals/[id]/reject/route.ts: POST`
+- `src/app/api/jara/proposals/route.ts: GET, POST`
+- `src/app/api/jara/renderer/render/route.ts: GET, POST`
+- `src/app/api/jara/renderer/status/route.ts: GET`
+- `src/app/api/jara/respond/route.ts: POST`
+- `src/app/api/jara/rollback/route.ts: POST`
+- `src/app/api/jara/sms/route.ts: GET, POST`
+- `src/app/api/jara/sms/send/route.ts: POST, PATCH`
+- `src/app/api/jara/sms/webhook/route.ts: POST`
+- `src/app/api/jara/status-summary/route.ts: GET`
+- `src/app/api/jara/tools/route.ts: GET`
+- `src/app/api/jara/tools/run/route.ts: POST`
+- `src/app/api/jara/tts/route.ts: POST`
+- `src/app/api/jara/voice-turn/route.ts: POST`
+- `src/app/api/jara/voice/route.ts: POST`
+- `src/app/api/livekit/jara-participant/route.ts: POST`
+- `src/app/api/livekit/token/route.ts: GET`
+- `src/app/api/me/public-key/route.ts: GET, POST`
+- `src/app/api/me/route.ts: GET, PATCH`
+- `src/app/api/messages/[id]/delete/route.ts: POST`
+- `src/app/api/messages/[id]/edit/route.ts: POST`
+- `src/app/api/messages/[id]/pin/route.ts: POST`
+- `src/app/api/messages/[id]/react/route.ts: POST`
+- `src/app/api/messages/[id]/reactions/route.ts: POST, DELETE`
+- `src/app/api/messages/[id]/remind/route.ts: POST, DELETE`
+- `src/app/api/messages/[id]/route.ts: PATCH, DELETE`
+- `src/app/api/messages/[id]/star/route.ts: POST, GET`
+- `src/app/api/messages/conversations/route.ts: GET`
+- `src/app/api/messages/drafts/route.ts: GET, POST, DELETE`
+- `src/app/api/messages/export/route.ts: GET`
+- `src/app/api/messages/forward/route.ts: POST`
+- `src/app/api/messages/location/route.ts: POST`
+- `src/app/api/messages/preferences/route.ts: GET, POST`
+- `src/app/api/messages/reminders/route.ts: GET`
+- `src/app/api/messages/route.ts: GET, POST`
+- `src/app/api/messages/scheduled/route.ts: GET, POST, DELETE`
+- `src/app/api/messages/search/route.ts: GET`
+- `src/app/api/messages/starred/route.ts: GET`
+- `src/app/api/metrics/route.ts: GET`
+- `src/app/api/notifications/route.ts: GET, PATCH`
+- `src/app/api/polls/[id]/vote/route.ts: POST, GET`
+- `src/app/api/polls/create/route.ts: POST`
+- `src/app/api/posts/[id]/comment/route.ts: POST`
+- `src/app/api/posts/[id]/react/route.ts: POST`
+- `src/app/api/posts/route.ts: GET, POST`
+- `src/app/api/presence/route.ts: GET`
+- `src/app/api/push/send/route.ts: POST`
+- `src/app/api/push/subscribe/route.ts: POST`
+- `src/app/api/push/unsubscribe/route.ts: POST`
+- `src/app/api/push/vapid/route.ts: GET`
+- `src/app/api/quota/route.ts: GET`
+- `src/app/api/reports/route.ts: GET, POST`
+- `src/app/api/sessions/[id]/route.ts: DELETE`
+- `src/app/api/sessions/route.ts: GET`
+- `src/app/api/setup/route.ts: POST`
+- `src/app/api/stories/[id]/highlight/route.ts: POST`
+- `src/app/api/stories/[id]/reactions/route.ts: GET, POST`
+- `src/app/api/stories/[id]/replies/route.ts: GET, POST`
+- `src/app/api/stories/[id]/route.ts: DELETE`
+- `src/app/api/stories/[id]/view/route.ts: POST`
+- `src/app/api/stories/[id]/views/route.ts: GET`
+- `src/app/api/stories/route.ts: GET, POST`
+- `src/app/api/users/[id]/public-key/route.ts: GET`
+- `src/app/api/users/[id]/route.ts: GET`
+- `src/app/api/users/me/route.ts: PUT`
+- `src/app/api/users/search/route.ts: GET`
+- `src/app/api/verify/route.ts: POST, GET`
+- `src/app/api/webrtc/config/route.ts: GET`
+- `src/app/api/webrtc/diagnostics/route.ts: GET`
+- `src/app/api/webrtc/health/route.ts: GET`
+
+## Canonical Prisma models
+
+`User`, `VerificationToken`, `Session`, `Profile`, `Friendship`, `Message`, `MessageStar`, `MessageReaction`, `MessageDraft`, `MessageReminder`, `ChatPreference`, `Group`, `GroupMember`, `Call`, `File`, `Notification`, `Story`, `StoryView`, `StoryReply`, `StoryReaction`, `BroadcastList`, `BroadcastMember`, `PushSubscription`, `AuditLog`, `Post`, `PostComment`, `PostReaction`, `Poll`, `PollVote`, `Conversation`, `ConversationMember`, `Block`, `Report`, `Attachment`, `FileAccess`, `FriendRequest`, `JaraConfig`, `JaraProposal`, `JaraAuditLog`, `JaraMemory`, `JaraGroupConsent`, `JaraAppearanceProfile`, `JaraCallPresentation`, `JaraSmsConfig`, `JaraSmsContact`, `JaraSmsMessage`, `JaraDonorContribution`, `JaraConsentRecord`, `JaraMeetingIntegration`, `JaraKnowledgeSource`, `JaraAsset`, `JaraMeetingProfile`, `JaraJob`
+
+## Socket.IO inbound events
+
+`auth`, `call:accepted`, `call:answer`, `call:busy`, `call:cancelled`, `call:connected`, `call:end`, `call:ended`, `call:failed`, `call:ice`, `call:ice-candidate`, `call:invite`, `call:offer`, `call:reject`, `call:rejected`, `call:ringing`, `conversation:join`, `disconnect`, `group:message:send`, `group:typing`, `message:delete`, `message:edit`, `message:react`, `message:read`, `message:seen`, `message:send`, `presence:heartbeat`, `reaction:add`, `reaction:remove`, `typing`, `typing:start`, `typing:stop`
+
+## Referenced environment variables
+
+`AI_ALLOW_EXTERNAL_PRIVATE_CONTENT`, `AI_API_KEY`, `AI_MODEL`, `AI_VISION_MODEL`, `ALLOW_FRAME_PREVIEW`, `ALLOW_SETUP`, `APP_DIR`, `APP_INTERNAL_URL`, `APP_ORIGIN`, `CLAMD_HOST`, `CLAMD_PORT`, `CLAMD_SOCKET`, `COMFYUI_API_URL`, `COOKIE_SECURE`, `DATABASE_URL`, `DB_ALLOW_SQLITE_FALLBACK`, `DB_ENGINE`, `DB_POOL_SIZE`, `EMAIL_PROVIDER`, `ENGINEERING_AGENT_ENABLED`, `ENGINEERING_AGENT_KILL_SWITCH`, `ENGINEERING_AGENT_REPO_ROOT`, `ENGINEERING_AGENT_SUPERADMIN_IDS`, `HF_MODEL`, `HTTPSMS_API_KEY`, `HTTPSMS_API_URL`, `HTTPSMS_FROM_NUMBER`, `HTTPSMS_WEBHOOK_SECRET`, `HTTPSMS_WEBHOOK_SIGNING_KEY`, `HUGGINGFACE_API_KEY`, `JARA_AI_GUARDRAILS`, `JARA_ASR_MODEL`, `JARA_AVATAR_PROVIDER`, `JARA_BRAVE_API_KEY`, `JARA_FLASHTALK_FPS`, `JARA_FLASHTALK_FRAME_NUM`, `JARA_FLASHTALK_HEIGHT`, `JARA_FLASHTALK_MOTION_FRAMES`, `JARA_FLASHTALK_REF_IMAGE`, `JARA_FLASHTALK_SAMPLE_RATE`, `JARA_FLASHTALK_WIDTH`, `JARA_FLASHTALK_WS_URL`, `JARA_GPU_WORKER_TOKEN`, `JARA_GPU_WORKER_URL`, `JARA_LIVEKIT_AVATAR_URL`, `JARA_MALWARE_SCAN`, `JARA_MYNAH_ACTION_URL`, `JARA_MYNAH_ALLOW_VISITOR_MIC`, `JARA_MYNAH_AUDIO`, `JARA_MYNAH_BACKGROUND_URL`, `JARA_MYNAH_CHANNEL`, `JARA_MYNAH_CHROMA_KEY`, `JARA_MYNAH_CHROMA_SIMILARITY`, `JARA_MYNAH_CHROMA_SMOOTHNESS`, `JARA_MYNAH_CHROMA_SPILL`, `JARA_MYNAH_ENDPOINT`, `JARA_MYNAH_TOKEN`, `JARA_MYNAH_TOKEN_SECRET`, `JARA_OWNER_ACCOUNT_ID`, `JARA_SEARCH_URL`, `JARA_SMS_PUBLIC_WEBHOOK_URL`, `JARA_SMS_WEBHOOK_BASE_URL`, `JARA_SUPER_ADMIN_SMS_NUMBERS`, `JARA_TTS_MODEL`, `JARA_TTS_VOICE`, `JARA_VOICE_USE_OPENAI`, `LITELLM_API_KEY`, `LITELLM_MODEL`, `LITELLM_URL`, `LITELLM_VISION_MODEL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_URL`, `LOG_LEVEL`, `METRICS_TOKEN`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_LIVEKIT_URL`, `NEXT_PUBLIC_SOCKET_URL`, `NEXT_PUBLIC_TURN_PASSWORD`, `NEXT_PUBLIC_TURN_URL`, `NEXT_PUBLIC_TURN_USER`, `NODE_ENV`, `OLLAMA_EMBED_MODEL`, `OLLAMA_MODEL`, `OLLAMA_URL`, `OLLAMA_VISION_MODEL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_VISION_MODEL`, `PIPER_VOICE`, `PORT`, `PRISMA_LOG`, `REDIS_OUTAGE_POLICY`, `REDIS_URL`, `RUNNINGHUB_API_KEY`, `RUNNINGHUB_API_URL`, `RUNNINGHUB_WORKFLOW_ID`, `S3_ACCESS_KEY`, `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_SECRET_KEY`, `SECDEPT_AGENTS_JSON`, `SETUP_SECRET`, `SMTP_ALLOW_INVALID_CERTS`, `SMTP_FROM`, `SMTP_HOST`, `SMTP_PASSWORD`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SOCKET_HOST`, `SOCKET_INTERNAL_SECRET`, `SOCKET_INTERNAL_URL`, `SOCKET_PORT`, `STORAGE_PROVIDER`, `STORY_RETENTION_DAYS`, `STUN_SERVER`, `STUN_SERVERS`, `TELNYX_API_KEY`, `TELNYX_FROM_NUMBER`, `TELNYX_PUBLIC_KEY`, `TRUST_PROXY`, `TURN_PASSWORD`, `TURN_REALM`, `TURN_SECRET`, `TURN_SERVER`, `TURN_SERVERS`, `TURN_USERNAME`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `UPLOAD_DIR`, `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `WEBRTC_REQUIRE_TURN`, `WHISPER_MODEL`, `WS_TOKEN_SECRET`, `ZAI_API_KEY`, `ZAI_MODEL`

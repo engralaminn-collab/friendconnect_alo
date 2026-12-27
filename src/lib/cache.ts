@@ -386,9 +386,27 @@ export async function withDistributedLock<T>(
   key: string,
   ttlSeconds: number,
   work: () => Promise<T>,
-  opts: { waitMs?: number; retryDelayMs?: number } = {},
+  opts: { waitMs?: number; retryDelayMs?: number; requireRedis?: boolean } = {},
 ): Promise<T> {
-  const cache = getCache()
+  // An in-process fallback is fine for rate limiting, but never for a lease
+  // protecting a cross-instance media publisher. Use a dedicated Redis client
+  // so ResilientCache cannot silently downgrade a security-critical lock.
+  if (opts.requireRedis && !process.env.REDIS_URL) throw new Error('Distributed Redis lock required')
+  const cache = opts.requireRedis ? new RedisCache(process.env.REDIS_URL!) : getCache()
+  try {
+    return await runLocked(cache, key, ttlSeconds, work, opts)
+  } finally {
+    if (opts.requireRedis) await cache.close?.()
+  }
+}
+
+async function runLocked<T>(
+  cache: CacheProvider,
+  key: string,
+  ttlSeconds: number,
+  work: () => Promise<T>,
+  opts: { waitMs?: number; retryDelayMs?: number },
+): Promise<T> {
   const token = crypto.randomBytes(12).toString('hex')
   const waitMs = Math.max(0, opts.waitMs ?? 5000)
   const retryDelayMs = Math.max(10, opts.retryDelayMs ?? 25)

@@ -1,0 +1,5 @@
+# JARA Bangla voice benchmark — NOT EXECUTED
+
+Date: 2026-12-27. No local speech model, licensed Bangla voice artifact, recorded consented speech corpus or audio evaluation device was available. Do not treat mocked `tests/jara/jara-media-and-voice.test.ts` as actual inference. Results for 50 Bangla STT recordings, 50 Bangla TTS samples, 30 English voice conversations, barge-in, reconnect, voice naturalness and pronunciation are **unmeasured**. No fabricated measurements.
+
+Bench protocol for an authorized isolated CPU host: record exact binary/model hashes and licenses; capture 50 consented Bangla utterances across speakers and noise conditions; compare transcript against human references; synthesize 50 Bangla prompts with bn_BD-google-medium and a verified alternative; collect listener intelligibility ratings with consent; log p50/p95 STT, first-audio and end-to-end latency, CPU/RAM and concurrency. Avoid storing raw private audio in logs. Measure Pocket TTS English separately; do not claim it speaks Bangla. Production acceptance awaits these results.

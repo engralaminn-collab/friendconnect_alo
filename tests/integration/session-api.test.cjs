@@ -341,6 +341,15 @@ test('NextAuth login, private upload/download, session revocation, socket discon
     body: JSON.stringify({ groupId, enabled: true }),
   })
   assert.equal(consentResponse.status, 200, await consentResponse.text())
+  const adminCannotGrantOthersAudio = await fetch(`${base}/api/jara/group/consent`, {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: cookieHeader(alice.jar) },
+    body: JSON.stringify({ groupId, enabled: true, listenEnabled: true }),
+  })
+  assert.equal(adminCannotGrantOthersAudio.status, 409, 'admin consent cannot enable group audio processing')
+  const consentAfterRejection = await fetch(`${base}/api/jara/group/consent?groupId=${encodeURIComponent(groupId)}`, {
+    headers: { cookie: cookieHeader(alice.jar) },
+  })
+  assert.equal((await consentAfterRejection.json()).consent.listenEnabled, false)
 
   // Only group members can inspect Jara's participation/consent state.
   assert.equal((await fetch(`${base}/api/jara/group/consent?groupId=${encodeURIComponent(groupId)}`)).status, 401)

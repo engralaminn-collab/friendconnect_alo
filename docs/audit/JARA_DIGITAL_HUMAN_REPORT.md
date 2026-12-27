@@ -1,0 +1,5 @@
+# JARA digital human — implementation boundary
+
+`src/components/jara/JaraHumanAvatar.tsx` contains existing browser-based rendering; `src/lib/jara-media-publisher.ts` can capture its canvas for LiveKit publication when user-authorized. Browser-rendered animation is not server-generated photorealistic video. `src/components/chat/JaraCallStage.tsx` handles call presentation and media state. These paths were inspected, not verified on real Android/iOS devices this phase.
+
+TalkingHead v1.8.2, HeadAudio v1.1.0 and three-vrm v3.7.0 are **evaluation candidates**, not adopted dependencies. Their exact avatar asset rights have not been cleared. A low-resource 2D fallback, 20 measured animation trials, FPS and audio-to-lip-sync offset, actual outgoing track capture on target browsers, battery impact and accessibility remain open. Do not claim video publication where only a client-rendered canvas is displayed. No GPU is required for the proposed browser-side visual path, but low-end device support remains unverified.
