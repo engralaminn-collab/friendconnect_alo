@@ -85,20 +85,32 @@ export const authOptions: NextAuthOptions = {
         // Enforce 2FA here too: this is the path the UI actually logs in
         // through, so checking it only in /api/auth/login would leave 2FA
         // users able to sign in with a password alone.
+        //
+        // Errors thrown here are surfaced verbatim by NextAuth's credentials
+        // callback (`error=<message>`), so they are the user-facing login
+        // errors. They are deliberately specific but only reachable *after*
+        // the password has been validated, so they never reveal whether a
+        // password was correct. Returning null here would collapse every
+        // failure into the generic "CredentialsSignin", which is the
+        // misleading message this flow replaces.
         if (user.twoFactorEnabled) {
           const code = String(
             (credentials as Record<string, unknown>).totp ??
               (credentials as Record<string, unknown>).backupCode ??
               ""
           ).trim()
-          if (!code) return null
+          if (!code) {
+            throw new Error("Two-factor authentication required")
+          }
 
-          if (await isTwoFactorLocked(user.id)) return null
+          if (await isTwoFactorLocked(user.id)) {
+            throw new Error("Too many incorrect codes. Try again in 15 minutes.")
+          }
 
           const second = await verifySecondFactor(user, code)
           if (!second.ok) {
             await recordTwoFactorFailure(user.id)
-            return null
+            throw new Error("Invalid authenticator or backup code")
           }
           await clearTwoFactorAttempts(user.id)
         }

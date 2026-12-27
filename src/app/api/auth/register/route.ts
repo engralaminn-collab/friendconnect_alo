@@ -70,8 +70,18 @@ export async function POST(req: Request) {
         username: usernameLc,
         email: emailLc,
         passwordHash,
+        // 2FA is strictly opt-in. Setting the flag explicitly (rather than
+        // relying on the schema default) makes the guarantee visible at the
+        // one place accounts are created and keeps a new account usable with
+        // just its password until the owner chooses to enrol.
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorConfirmedSecret: null,
+        twoFactorBackup: null,
+        twoFactorBackupUsed: 0,
+        twoFactorAttempts: 0,
       },
-      select: { id: true, username: true, email: true, name: true },
+      select: { id: true, username: true, email: true, name: true, twoFactorEnabled: true },
     })
 
     // Ensure every registered user has an associated Profile row with safe defaults

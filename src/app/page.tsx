@@ -6,7 +6,7 @@ import { AuthScreen } from "@/components/chat/AuthScreen"
 import { Sidebar } from "@/components/chat/Sidebar"
 import { ChatView, type ConversationData } from "@/components/chat/ChatView"
 import { NewChatModal } from "@/components/chat/NewChatModal"
-import { ProfileModal } from "@/components/chat/ProfileModal"
+import { SettingsDialog } from "@/components/chat/SettingsDialog"
 import { NotificationsPanel } from "@/components/chat/NotificationsPanel"
 import { getSocket, getExistingSocket, disconnectSocket } from "@/lib/socket"
 import { MessageCircle, Loader2, MessageSquare, Bot, Settings } from "lucide-react"
@@ -450,7 +450,7 @@ export default function Home() {
         friends={friends}
         onConversationCreated={handleConversationCreated}
       />
-      <ProfileModal
+      <SettingsDialog
         open={showProfile}
         onOpenChange={setShowProfile}
         user={currentUser}

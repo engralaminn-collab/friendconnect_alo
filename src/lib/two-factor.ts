@@ -114,7 +114,15 @@ export async function verifyTotpOnce(userId: string, code: string, secret: strin
   return claim.allowed
 }
 
-/** Verify the second factor: a current TOTP code or an unused backup code. */
+/**
+ * Verify the second factor: a current TOTP code or an unused backup code.
+ *
+ * Only a *confirmed* secret is trusted. `twoFactorSecret` is the pending slot
+ * written by /api/2fa/setup and is never accepted at login: trusting it would
+ * let an unconfirmed enrolment satisfy the second factor. Accounts enabled
+ * before the confirmed column existed are migrated (db-migrations v5), and
+ * /api/2fa/verify writes the confirmed secret at the moment 2FA is enabled.
+ */
 export async function verifySecondFactor(
   user: { id: string; twoFactorConfirmedSecret?: string | null; twoFactorSecret?: string | null; twoFactorBackup?: string | null },
   code: string,
@@ -122,7 +130,7 @@ export async function verifySecondFactor(
   const trimmed = String(code ?? '').trim()
   if (!trimmed) return { ok: false, method: 'none' }
 
-  const secret = user.twoFactorConfirmedSecret || user.twoFactorSecret
+  const secret = user.twoFactorConfirmedSecret
   if (secret && /^\d{6}$/.test(trimmed) && (await verifyTotpOnce(user.id, trimmed, secret))) {
     return { ok: true, method: 'totp' }
   }

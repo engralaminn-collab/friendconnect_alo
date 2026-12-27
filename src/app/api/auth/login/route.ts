@@ -60,7 +60,14 @@ export async function POST(req: NextRequest) {
 
     if (user.twoFactorEnabled) {
       if (!totp) {
-        return json({ requires2fa: true, message: 'Two-factor authentication required' }, 200)
+        // The password was valid; the second factor is still missing. This is
+        // the challenge step, not an error, so the client can show the code
+        // field without implying the credentials were wrong.
+        return json({
+          requires2fa: true,
+          twoFactorEnabled: true,
+          message: 'Two-factor authentication required',
+        }, 200)
       }
 
       if (await isTwoFactorLocked(user.id)) {
@@ -72,7 +79,7 @@ export async function POST(req: NextRequest) {
       if (!second.ok) {
         await recordTwoFactorFailure(user.id)
         await audit({ userId: user.id, action: 'login_2fa_failed', ip })
-        return errorJson('Invalid authenticator code', 401)
+        return errorJson('Invalid authenticator or backup code', 401)
       }
       if (second.method === 'backup') {
         await audit({ userId: user.id, action: 'login_2fa_backup_code_used', ip })

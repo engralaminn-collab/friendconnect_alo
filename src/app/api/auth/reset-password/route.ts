@@ -80,6 +80,16 @@ export async function POST(req: NextRequest) {
 
     if (!authorised) throw new RouteError('VALIDATION_FAILED', INVALID)
 
+    // Verified account recovery. The caller has proven control of the account's
+    // e-mail address with a single-use, hashed, attempt-capped OTP (or the
+    // single-use reset credential exchanged for it). If 2FA was enabled, the
+    // second factor is cleared here as well: without this, an account whose
+    // authenticator and backup codes were both lost could reset its password
+    // and still never sign in. This is the one deliberate recovery path and it
+    // is audited; ordinary logins remain second-factor protected, and every
+    // existing session is revoked below.
+    const hadTwoFactor = Boolean(user.twoFactorEnabled)
+
     await db.user.update({
       where: { id: user.id },
       data: {
@@ -90,10 +100,18 @@ export async function POST(req: NextRequest) {
         otpSentAt: null,
         resetTokenHash: null,
         resetTokenExpiry: null,
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorConfirmedSecret: null,
+        twoFactorBackup: null,
+        twoFactorBackupUsed: 0,
         twoFactorAttempts: 0,
       },
     })
     await clearTwoFactorAttempts(user.id)
+    if (hadTwoFactor) {
+      await audit({ userId: user.id, action: '2fa_recovery_disabled', ip, meta: { reason: 'verified_password_reset' } })
+    }
 
     // A password change must not leave old sessions usable.
     try {
