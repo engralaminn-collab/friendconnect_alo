@@ -195,6 +195,62 @@ test('REST, socket and 2FA routes with real services', { timeout: 120000 }, asyn
     assert.equal(after.twoFactorEnabled, false)
     assert.equal(after.twoFactorBackup, null)
   })
+  await t.test('login challenge is optional: no 2FA prompt for password-only accounts', async () => {
+    // Password-only account: the challenge needs no second factor.
+    const plain = await request(null, '/api/auth/login/challenge', { identifier: 'bob', password: 'ValidPassw0rd!' })
+    assert.equal(plain.status, 200, JSON.stringify(plain.body))
+    assert.equal(plain.body.requires2fa, false)
+    assert.equal(plain.body.twoFactorEnabled, false)
+    // A wrong password is rejected before any second factor is revealed.
+    const bad = await request(null, '/api/auth/login/challenge', { identifier: 'bob', password: 'WrongPass!' })
+    assert.equal(bad.status, 401)
+    assert.equal(bad.body.error, 'Invalid email/username or password')
+    assert.equal('requires2fa' in bad.body, false)
+  })
+  await t.test('cancelling 2FA setup is safe and does not restrict access', async () => {
+    // Cancel is refused with no pending setup.
+    const noSetup = await request('bob', '/api/2fa/cancel', {})
+    assert.notEqual(noSetup.status, 200)
+
+    // Start enrollment, then cancel the pending setup.
+    const setup = await request('bob', '/api/2fa/setup', {})
+    assert.equal(setup.status, 200, JSON.stringify(setup.body))
+    const cancel = await request('bob', '/api/2fa/cancel', {})
+    assert.equal(cancel.status, 200, JSON.stringify(cancel.body))
+    const row = await prisma.user.findUnique({ where: { id: accounts.bob.id } })
+    assert.equal(row.twoFactorSecret, null)
+    // A cancelled setup never enables the flag.
+    assert.equal(row.twoFactorEnabled, false)
+    // The account still signs in with the password alone.
+    const plain = await request(null, '/api/auth/login/challenge', { identifier: 'bob', password: 'ValidPassw0rd!' })
+    assert.equal(plain.status, 200, JSON.stringify(plain.body))
+    assert.equal(plain.body.requires2fa, false)
+
+    // Re-enroll and confirm for a real setup.
+    const setup2 = await request('bob', '/api/2fa/setup', {})
+    assert.equal(setup2.status, 200, JSON.stringify(setup2.body))
+    const enable = await request('bob', '/api/2fa/verify', { code: code(setup2.body.secret) })
+    assert.equal(enable.status, 200, JSON.stringify(enable.body))
+
+    // Cancel is refused once 2FA is actually enabled.
+    const enabledCancel = await request('bob', '/api/2fa/cancel', {})
+    assert.notEqual(enabledCancel.status, 200)
+
+    // Clean up so later subtests see bob without 2FA.
+    const disable = await request('bob', '/api/2fa/disable', { password: 'ValidPassw0rd!', code: enable.body.backupCodes[0] })
+    assert.equal(disable.status, 200, JSON.stringify(disable.body))
+  })
+  await t.test('registration creates a password-only account', async () => {
+    const created = await request(null, '/api/auth/register', {
+      name: 'Carol', username: 'carol2fa', email: 'carol2fa@example.invalid', password: 'ValidPassw0rd!',
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    assert.equal(created.body.user.twoFactorEnabled, false)
+    const row = await prisma.user.findUnique({ where: { id: created.body.user.id } })
+    assert.equal(row.twoFactorEnabled, false)
+    assert.equal(row.twoFactorConfirmedSecret, null)
+    assert.equal(row.twoFactorBackup, null)
+  })
   await t.test('broadcast reports sent and denied members', async () => {
     const created = await request('alice', '/api/broadcasts', { action: 'create', name: 'test', memberIds: [accounts.bob.id, accounts.eve.id] })
     assert.equal(created.status, 200, JSON.stringify(created.body))

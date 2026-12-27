@@ -10,6 +10,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Loader2, MessageCircle } from "lucide-react"
 import { toast } from "sonner"
 
+type LoginStep = "credentials" | "twofa"
+
 export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
   const [mode, setMode] = useState<"login" | "register">("login")
   const [loading, setLoading] = useState(false)
@@ -17,7 +19,9 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
   // login fields
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
-  const [show2fa, setShow2fa] = useState(false)
+  // The second-factor field is mounted only after the server has validated the
+  // password and reported that this account voluntarily enabled 2FA.
+  const [step, setStep] = useState<LoginStep>("credentials")
   const [totp, setTotp] = useState("")
   // register fields
   const [name, setName] = useState("")
@@ -25,23 +29,67 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
   const [email, setEmail] = useState("")
   const [regPassword, setRegPassword] = useState("")
 
+  async function finishLogin(
+    credentials: { identifier: string; password: string; totp?: string },
+    successMessage = "Welcome back!",
+  ) {
+    const res = await signIn("credentials", { ...credentials, redirect: false })
+    if (!res || !res.ok) {
+      // NextAuth surfaces the credentials-callback error verbatim. Map the
+      // generic marker (no specific message) to something actionable.
+      const message = res?.error || "Sign-in failed. Please try again."
+      return message === "CredentialsSignin" ? "Invalid email/username or password" : message
+    }
+    toast.success(successMessage)
+    onAuthed()
+    return null
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
     if (!identifier || !password) return
     setLoading(true)
     try {
-      const res = await signIn("credentials", {
-        identifier,
-        password,
-        ...(totp.trim() ? { totp: totp.trim() } : {}),
-        redirect: false,
-      })
-      if (!res || !res.ok) {
-        toast.error(show2fa ? "Invalid credentials or 2FA code" : "Invalid credentials (if 2FA is enabled, enter your 2FA code below)")
+      if (step === "twofa") {
+        // Second step: the password was already validated by the challenge
+        // endpoint, so a failure here is a second-factor failure.
+        const err = await finishLogin({ identifier, password, totp: totp.trim() || undefined })
+        if (err) {
+          toast.error(err === "CredentialsSignin" ? "Invalid authenticator or backup code" : err)
+        }
         return
       }
-      toast.success("Welcome back!")
-      onAuthed()
+
+      // First step: validate email/username + password only. The challenge is
+      // shown solely when the account has 2FA enabled; there is no 2FA or
+      // backup-code field on the default login screen.
+      const r = await fetch("/api/auth/login/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier, password }),
+      })
+      const body = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        toast.error(body?.error || "Invalid email/username or password")
+        return
+      }
+      if (body?.requires2fa) {
+        if (body?.twoFactorConfigured === false) {
+          // Enabled with no confirmed secret and no backup codes: no second
+          // factor can ever succeed. Point the owner at verified recovery
+          // instead of letting them bang on a dead challenge.
+          toast.error(
+            "Two-factor authentication is enabled but no authenticator is configured. Use “Forgot password?” to recover access.",
+          )
+        }
+        setStep("twofa")
+        setTotp("")
+        return
+      }
+      const err = await finishLogin({ identifier, password })
+      if (err) {
+        toast.error(err === "CredentialsSignin" ? "Invalid email/username or password" : err)
+      }
     } finally {
       setLoading(false)
     }
@@ -62,16 +110,10 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
         toast.error(body?.error || "Registration failed")
         return
       }
-      // auto-login
-      const res = await signIn("credentials", {
-        identifier: email,
-        password: regPassword,
-        redirect: false,
-      })
-      if (res?.ok) {
-        toast.success("Account created!")
-        onAuthed()
-      } else {
+      // A brand-new account has 2FA disabled, so this signs straight in with
+      // no authenticator or backup code.
+      const err = await finishLogin({ identifier: email, password: regPassword }, "Account created!")
+      if (err) {
         toast.error("Account created — please sign in")
         setMode("login")
       }
@@ -92,7 +134,14 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
         </div>
         <Card className="border-border/60 shadow-xl">
           <CardHeader className="pb-2">
-            <Tabs value={mode} onValueChange={(v) => setMode(v as any)}>
+            <Tabs
+              value={mode}
+              onValueChange={(v) => {
+                setMode(v as any)
+                setStep("credentials")
+                setTotp("")
+              }}
+            >
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="login">Sign in</TabsTrigger>
                 <TabsTrigger value="register">Create account</TabsTrigger>
@@ -130,26 +179,36 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
                     required
                   />
                 </div>
-                {show2fa ? (
-                  <div className="space-y-1">
-                    <Label htmlFor="totp">Two-factor or backup code</Label>
-                    <Input
-                      id="totp"
-                      value={totp}
-                      onChange={(e) => setTotp(e.target.value)}
-                      placeholder="6-digit code or backup code"
-                      autoComplete="one-time-code"
-                    />
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShow2fa(true)}
-                    className="text-xs text-muted-foreground hover:text-foreground underline"
-                  >
-                    Have two-factor authentication enabled?
-                  </button>
-                )}
+                {step === "twofa" ? (
+                  <>
+                    <div className="space-y-1">
+                      <Label htmlFor="totp">Two-factor or backup code</Label>
+                      <Input
+                        id="totp"
+                        data-testid="auth-totp"
+                        value={totp}
+                        onChange={(e) => setTotp(e.target.value)}
+                        placeholder="6-digit code or backup code"
+                        autoComplete="one-time-code"
+                        autoFocus
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Enter the current code from your authenticator app, or an unused backup code.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full text-xs"
+                      onClick={() => {
+                        setStep("credentials")
+                        setTotp("")
+                      }}
+                    >
+                      Use a different sign-in method
+                    </Button>
+                  </>
+                ) : null}
                 <Button
                   type="submit"
                   data-testid="auth-submit"
@@ -157,7 +216,7 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
                   disabled={loading}
                 >
                   {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                  Sign in
+                  {step === "twofa" ? "Verify" : "Sign in"}
                 </Button>
               </form>
             ) : (
